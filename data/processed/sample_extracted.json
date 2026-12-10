@@ -1,0 +1,534 @@
+{
+  "document_id": "doc_consumer_judgment_001",
+  "filename": "sample_consumer_judgment.pdf",
+  "page_count": 2,
+  "has_usable_text": true,
+  "ocr_pages": [],
+  "paragraphs": [
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_001",
+      "order_index": 0,
+      "original_text": "IN THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION, PUNE",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 56.0,
+        "x1": 464.69,
+        "y1": 71.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "case_details",
+      "section_heading": "IN THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION, PUNE"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_002",
+      "order_index": 1,
+      "original_text": "Consumer Complaint No. CC/2025/412",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 77.0,
+        "x1": 232.65,
+        "y1": 91.43
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "case_details",
+      "section_heading": "IN THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION, PUNE"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_003",
+      "order_index": 2,
+      "original_text": "Date of Judgment: 15 November 2026",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 98.0,
+        "x1": 228.01,
+        "y1": 112.43
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "case_details",
+      "section_heading": "IN THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION, PUNE"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_004",
+      "order_index": 3,
+      "original_text": "BETWEEN:",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 119.0,
+        "x1": 110.06,
+        "y1": 134.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "case_details",
+      "section_heading": "BETWEEN:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_005",
+      "order_index": 4,
+      "original_text": "Ramesh Kulkarni, residing at Kothrud, Pune ... Complainant",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 140.0,
+        "x1": 327.79,
+        "y1": 154.43
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "case_details",
+      "section_heading": "BETWEEN:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_006",
+      "order_index": 5,
+      "original_text": "VERSUS",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 161.0,
+        "x1": 97.29,
+        "y1": 176.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "case_details",
+      "section_heading": "VERSUS"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_007",
+      "order_index": 6,
+      "original_text": "Zenith Electronics Pvt. Ltd., Mumbai ... Opposite Party",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 182.0,
+        "x1": 302.11,
+        "y1": 196.43
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "case_details",
+      "section_heading": "VERSUS"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_008",
+      "order_index": 7,
+      "original_text": "FACTS OF THE CASE:",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 203.0,
+        "x1": 170.77,
+        "y1": 218.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "facts",
+      "section_heading": "FACTS OF THE CASE:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_009",
+      "order_index": 8,
+      "original_text": "1. The Complainant purchased a Zenith Inverter Refrigerator (Model ZR-320) from the Opposite Party on 10 March 2026 vide Invoice No. INV-88421 for Rs. 42,500/-.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 224.0,
+        "x1": 536.11,
+        "y1": 253.94
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "facts",
+      "section_heading": "FACTS OF THE CASE:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_010",
+      "order_index": 9,
+      "original_text": "2. Within twenty days of installation, on 30 March 2026, the compressor failed completely. Despite written complaints dated 02 April 2026 and 18 April 2026, the Opposite Party neither repaired nor replaced the defective appliance.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 275.0,
+        "x1": 538.45,
+        "y1": 320.45
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "facts",
+      "section_heading": "FACTS OF THE CASE:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_011",
+      "order_index": 10,
+      "original_text": "LEGAL ISSUES:",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 326.0,
+        "x1": 135.65,
+        "y1": 341.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "issues",
+      "section_heading": "LEGAL ISSUES:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_012",
+      "order_index": 11,
+      "original_text": "Whether selling a defective refrigerator and failing to honour the 2-year warranty constitutes deficiency in service and unfair trade practice under Section 2(7) and Section 35 of the Consumer Protection Act, 2019.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 347.0,
+        "x1": 542.58,
+        "y1": 376.94
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "issues",
+      "section_heading": "LEGAL ISSUES:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_013",
+      "order_index": 12,
+      "original_text": "ARGUMENTS OF THE PARTIES:",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 398.0,
+        "x1": 224.44,
+        "y1": 413.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "arguments",
+      "section_heading": "ARGUMENTS OF THE PARTIES:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 1,
+      "paragraph_id": "p_1_014",
+      "order_index": 13,
+      "original_text": "The Complainant argued that multiple service tickets remained unresolved for over six months. The Opposite Party contended that voltage fluctuation caused the compressor damage, though no technician inspection report was produced.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 419.0,
+        "x1": 535.02,
+        "y1": 464.45
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "arguments",
+      "section_heading": "ARGUMENTS OF THE PARTIES:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_001",
+      "order_index": 14,
+      "original_text": "RELEVANT LAWS AND SECTIONS:",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 56.0,
+        "x1": 239.15,
+        "y1": 71.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "relevant_laws",
+      "section_heading": "RELEVANT LAWS AND SECTIONS:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_002",
+      "order_index": 15,
+      "original_text": "The Commission examined Section 2(7), Section 34, Section 35, and Section 69 of the Consumer Protection Act, 2019.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 77.0,
+        "x1": 504.04,
+        "y1": 106.94
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "relevant_laws",
+      "section_heading": "RELEVANT LAWS AND SECTIONS:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_003",
+      "order_index": 16,
+      "original_text": "COURT REASONING:",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 113.0,
+        "x1": 166.29,
+        "y1": 128.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "court_reasoning",
+      "section_heading": "COURT REASONING:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_004",
+      "order_index": 17,
+      "original_text": "The burden of proving external voltage damage rested on the Opposite Party once the defect occurred within the warranty period. No technical report was filed on record. Therefore, deficiency in service is clearly established.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 134.0,
+        "x1": 525.67,
+        "y1": 179.45
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "court_reasoning",
+      "section_heading": "COURT REASONING:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_005",
+      "order_index": 18,
+      "original_text": "FINAL ORDER:",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 185.0,
+        "x1": 130.51,
+        "y1": 200.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "final_order",
+      "section_heading": "FINAL ORDER:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_006",
+      "order_index": 19,
+      "original_text": "1. The complaint is partly allowed.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 206.0,
+        "x1": 208.14,
+        "y1": 220.43
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "final_order",
+      "section_heading": "FINAL ORDER:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_007",
+      "order_index": 20,
+      "original_text": "2. The Opposite Party is directed to refund Rs. 42,500/- with 9% per annum interest from 02 April 2026 and pay Rs. 10,000/- as compensation for mental agony plus Rs. 5,000/- toward litigation costs.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 227.0,
+        "x1": 526.22,
+        "y1": 256.94
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "final_order",
+      "section_heading": "FINAL ORDER:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_008",
+      "order_index": 21,
+      "original_text": "IMPORTANT DATES AND COMPLIANCE:",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 278.0,
+        "x1": 269.17,
+        "y1": 293.8
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "important_dates",
+      "section_heading": "IMPORTANT DATES AND COMPLIANCE:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_009",
+      "order_index": 22,
+      "original_text": "The Opposite Party must comply with this order and pay the awarded sum on or before 15 December 2026 (within 30 days from the date of this order).",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 299.0,
+        "x1": 519.78,
+        "y1": 328.94
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "important_dates",
+      "section_heading": "IMPORTANT DATES AND COMPLIANCE:"
+    },
+    {
+      "document_id": "doc_consumer_judgment_001",
+      "page_number": 2,
+      "paragraph_id": "p_2_010",
+      "order_index": 23,
+      "original_text": "A compliance reporting hearing is scheduled for 12 January 2027.",
+      "bbox": {
+        "x0": 50.0,
+        "y0": 335.0,
+        "x1": 355.81,
+        "y1": 349.43
+      },
+      "extraction_method": "pymupdf",
+      "ocr_confidence": null,
+      "section_type": "important_dates",
+      "section_heading": "IMPORTANT DATES AND COMPLIANCE:"
+    }
+  ],
+  "sections": [
+    {
+      "section_type": "case_details",
+      "heading": "IN THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION, PUNE",
+      "start_page": 1,
+      "end_page": 1,
+      "paragraph_ids": [
+        "p_1_001",
+        "p_1_002",
+        "p_1_003"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "case_details",
+      "heading": "BETWEEN:",
+      "start_page": 1,
+      "end_page": 1,
+      "paragraph_ids": [
+        "p_1_004",
+        "p_1_005"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "case_details",
+      "heading": "VERSUS",
+      "start_page": 1,
+      "end_page": 1,
+      "paragraph_ids": [
+        "p_1_006",
+        "p_1_007"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "facts",
+      "heading": "FACTS OF THE CASE:",
+      "start_page": 1,
+      "end_page": 1,
+      "paragraph_ids": [
+        "p_1_008",
+        "p_1_009",
+        "p_1_010"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "issues",
+      "heading": "LEGAL ISSUES:",
+      "start_page": 1,
+      "end_page": 1,
+      "paragraph_ids": [
+        "p_1_011",
+        "p_1_012"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "arguments",
+      "heading": "ARGUMENTS OF THE PARTIES:",
+      "start_page": 1,
+      "end_page": 1,
+      "paragraph_ids": [
+        "p_1_013",
+        "p_1_014"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "relevant_laws",
+      "heading": "RELEVANT LAWS AND SECTIONS:",
+      "start_page": 2,
+      "end_page": 2,
+      "paragraph_ids": [
+        "p_2_001",
+        "p_2_002"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "court_reasoning",
+      "heading": "COURT REASONING:",
+      "start_page": 2,
+      "end_page": 2,
+      "paragraph_ids": [
+        "p_2_003",
+        "p_2_004"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "final_order",
+      "heading": "FINAL ORDER:",
+      "start_page": 2,
+      "end_page": 2,
+      "paragraph_ids": [
+        "p_2_005",
+        "p_2_006",
+        "p_2_007"
+      ],
+      "confidence": 0.9
+    },
+    {
+      "section_type": "important_dates",
+      "heading": "IMPORTANT DATES AND COMPLIANCE:",
+      "start_page": 2,
+      "end_page": 2,
+      "paragraph_ids": [
+        "p_2_008",
+        "p_2_009",
+        "p_2_010"
+      ],
+      "confidence": 0.94
+    }
+  ],
+  "errors": []
+}
