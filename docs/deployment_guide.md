@@ -69,11 +69,11 @@ TRANSLATION_PROVIDER=indictrans2
 
 ---
 
-## 3. Supabase Cloud Deployment (Live Project: `pncwerdrufjypcypwhft`)
+## 3. Live Cloud Deployments (Cloudflare Workers + Supabase)
 
-The Postgres + `pgvector` database, Row-Level Security (RLS), private PDF Storage bucket, and Deno Edge Functions are deployed to **Supabase** (`ap-south-1`, Mumbai):
-
-- **Supabase API URL:** `https://pncwerdrufjypcypwhft.supabase.co`
+- **Live Frontend Web App (Cloudflare Workers Static Assets):** https://nyayasetu.mahirlokare.workers.dev
+- **GitHub Repository:** https://github.com/Mahirlokare/Vernacular-legal-aid
+- **Supabase API URL:** `https://pncwerdrufjypcypwhft.supabase.co` (`ap-south-1`, Mumbai)
 - **Dashboard:** `https://supabase.com/dashboard/project/pncwerdrufjypcypwhft`
 - **Tables (RLS Enabled):** `public.documents`, `public.document_chunks` (`vector(768)` + `tsvector`), `public.external_legal_sources` (7 seeded India Code provisions), `public.nalsa_rules`, `public.reminders`, `public.complaint_drafts`
 - **Private Storage Bucket:** `legal-documents` (PDF only, 15 MB limit, owner-scoped RLS)

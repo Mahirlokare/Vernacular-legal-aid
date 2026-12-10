@@ -1,6 +1,10 @@
 # NyayaSetu — Vernacular Legal Aid & Judgment Simplifier
 
-An explainable, document-grounded, multilingual legal assistance web application for Indian citizens. Built with **FastAPI**, **Next.js**, **LangChain**, **PyMuPDF**, **Tesseract OCR**, **Qdrant**, and **AI4Bharat IndicTrans2**.
+An explainable, document-grounded, multilingual legal assistance web application for Indian citizens. Built with **FastAPI**, **Next.js**, **LangChain**, **PyMuPDF**, **Tesseract OCR**, **Qdrant**, **Supabase**, and **AI4Bharat IndicTrans2**.
+
+- **Live Website (Cloudflare Workers):** https://nyayasetu.mahirlokare.workers.dev
+- **GitHub Repository:** https://github.com/Mahirlokare/Vernacular-legal-aid
+- **Live Supabase Cloud Project:** https://pncwerdrufjypcypwhft.supabase.co
 
 > **Disclaimer:** NyayaSetu provides general informational assistance only. AI-generated simplifications and translations may contain errors. It is not a substitute for a qualified lawyer. Always verify deadlines and procedures independently, or contact **NALSA Helpline 15100** (`https://nalsa.gov.in`).
 
