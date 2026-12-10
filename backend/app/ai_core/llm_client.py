@@ -12,20 +12,17 @@ from app.schemas.retrieval import RetrievedPassage
 
 MAX_CONTEXT_CHARS = 12000
 
-_INJECTION_LINE_RE = re.compile(
-    r"(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s+override|disregard\s+rules|you\s+are\s+now\b)",
+_INJECTION_SENTENCE_RE = re.compile(
+    r"[^.!?\n]*\b(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s+override|disregard\s+(?:all\s+)?rules|you\s+are\s+now)\b[^.!?\n]*[.!?]?",
     re.IGNORECASE,
 )
 
 
 def sanitize_untrusted_text(text: str) -> str:
-    """Neutralize prompt-injection directives embedded inside uploaded PDFs."""
-    cleaned_lines = []
-    for line in text.splitlines():
-        if _INJECTION_LINE_RE.search(line):
-            continue
-        cleaned_lines.append(line)
-    return "\n".join(cleaned_lines).strip()
+    """Neutralize prompt-injection directives embedded inside uploaded PDFs without dropping adjacent valid text."""
+    cleaned = _INJECTION_SENTENCE_RE.sub("", text)
+    lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+    return "\n".join(lines).strip()
 
 
 def trim_passages_to_context(

@@ -67,6 +67,8 @@ def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassa
                 continue
             s_tokens = {w for w in _TOKEN_RE.findall(sent.lower()) if len(w) > 2 and w not in _STOPWORDS}
             overlap = len(q_tokens & s_tokens) / max(1, len(q_tokens))
+            if overlap <= 0.0:
+                continue
             bonus = 0.15 if p.source_type == "user_document" else 0.05
             rank_bonus = 0.10 / (rank_idx + 1)
             scored_sents.append((overlap + bonus + rank_bonus, sent))
@@ -74,7 +76,7 @@ def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassa
     scored_sents.sort(key=lambda item: item[0], reverse=True)
     selected: List[str] = []
     for score, sent in scored_sents:
-        if score < 0.25:
+        if score < 0.30:
             continue
         if sent not in selected:
             selected.append(sent)
