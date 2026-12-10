@@ -1,0 +1,111 @@
+{
+  "act": "Legal Services Authorities Act, 1987",
+  "sections": ["Section 12", "Section 13(1)"],
+  "official_sources": [
+    "https://nalsa.gov.in",
+    "https://www.indiacode.nic.in",
+    "https://dslsa.org"
+  ],
+  "helpline": {
+    "national_toll_free": "15100",
+    "portal": "https://nalsa.gov.in",
+    "note": "Users should contact their District Legal Services Authority (DLSA), State Legal Services Authority (SLSA), or NALSA Helpline 15100 for official determination."
+  },
+  "last_verified_date": "2026-12-10",
+  "categorical_exemptions": [
+    {
+      "code": "sc_st",
+      "label": "Member of a Scheduled Caste (SC) or Scheduled Tribe (ST)",
+      "section": "Section 12(a)",
+      "income_exempt": true,
+      "required_documents": ["Caste certificate issued by competent authority", "Identity proof", "Relevant case documents / application"]
+    },
+    {
+      "code": "trafficking_or_begar_victim",
+      "label": "Victim of human trafficking or begar (forced labour) under Article 23",
+      "section": "Section 12(b)",
+      "income_exempt": true,
+      "required_documents": ["Official complaint/FIR/rescue record", "Identity proof", "Relevant case documents"]
+    },
+    {
+      "code": "woman",
+      "label": "Woman",
+      "section": "Section 12(c)",
+      "income_exempt": true,
+      "required_documents": ["Identity proof", "Relevant case documents / application"]
+    },
+    {
+      "code": "child",
+      "label": "Child (under 18 years)",
+      "section": "Section 12(c)",
+      "income_exempt": true,
+      "required_documents": ["Age/birth proof or guardian representation", "Relevant case documents"]
+    },
+    {
+      "code": "person_with_disability",
+      "label": "Person with disability",
+      "section": "Section 12(d)",
+      "income_exempt": true,
+      "required_documents": ["Disability certificate / UDID card", "Identity proof", "Relevant case documents"]
+    },
+    {
+      "code": "undeserved_want",
+      "label": "Victim of mass disaster, ethnic violence, caste atrocity, flood, drought, earthquake, or industrial disaster",
+      "section": "Section 12(e)",
+      "income_exempt": true,
+      "required_documents": ["Disaster/incident victim proof or authority record", "Identity proof", "Relevant case documents"]
+    },
+    {
+      "code": "industrial_workman",
+      "label": "Industrial workman",
+      "section": "Section 12(f)",
+      "income_exempt": true,
+      "required_documents": ["Employment/workman proof", "Identity proof", "Relevant labour/case documents"]
+    },
+    {
+      "code": "in_custody",
+      "label": "Person in custody (prison, protective home, juvenile/observation home, or psychiatric hospital/nursing home)",
+      "section": "Section 12(g)",
+      "income_exempt": true,
+      "required_documents": ["Custody/detention reference or jail application through Superintendent", "Relevant case details"]
+    }
+  ],
+  "supreme_court_ceiling_inr": 500000,
+  "supreme_court_authority": "Supreme Court Legal Services Committee (SCLSC)",
+  "state_income_ceilings_inr": {
+    "Delhi": {
+      "authority": "Delhi State Legal Services Authority (DSLSA)",
+      "general_ceiling_inr": 300000,
+      "special_categories": {
+        "senior_citizen": 400000,
+        "transgender": 400000
+      },
+      "source_url": "https://dslsa.org"
+    },
+    "Maharashtra": {
+      "authority": "Maharashtra State Legal Services Authority (MSLSA)",
+      "general_ceiling_inr": 300000,
+      "special_categories": {},
+      "source_url": "https://nalsa.gov.in"
+    },
+    "Tamil Nadu": {
+      "authority": "Tamil Nadu State Legal Services Authority (TNSLSA)",
+      "general_ceiling_inr": 300000,
+      "special_categories": {},
+      "source_url": "https://nalsa.gov.in"
+    },
+    "Karnataka": {
+      "authority": "Karnataka State Legal Services Authority (KSLSA)",
+      "general_ceiling_inr": 300000,
+      "special_categories": {},
+      "source_url": "https://nalsa.gov.in"
+    }
+  },
+  "general_income_required_documents": [
+    "Self-declaration affidavit or income certificate as per Section 13(2) / State SLSA rules",
+    "Identity and address proof",
+    "Copies of court notice, judgment, FIR, or dispute records"
+  ],
+  "prima_facie_requirement": "Pursuant to Section 13(1) of the Legal Services Authorities Act, 1987, the concerned Legal Services Authority must also be satisfied that the applicant has a prima facie case to prosecute or defend.",
+  "update_process_note": "State Governments periodically revise annual income ceilings under Section 12(h). Update data/external_sources/nalsa_eligibility_rules.json and verify against nalsa.gov.in and the relevant SLSA notification before changing thresholds."
+}

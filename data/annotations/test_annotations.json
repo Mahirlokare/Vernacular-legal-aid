@@ -1,0 +1,75 @@
+[
+  {
+    "document_id": "doc_legal_notice_002",
+    "document_title": "Security Deposit Refund Legal Notice - Priya Nair",
+    "file_path": "data/raw/sample_legal_notice.pdf",
+    "facts": "Under a rental agreement dated 01 January 2025, tenant Priya Nair paid a refundable security deposit of Rs. 90,000/- to landlord Arvind Deshmukh and vacated the premises on 15 October 2026 after giving 30 days prior notice.",
+    "legal_issues": "Recovery of withheld security deposit of Rs. 90,000/- without any damage invoice.",
+    "court_order_or_conclusion": "Notice demands refund of Rs. 90,000/- within 15 days from receipt of the notice, failing which civil recovery proceedings may be initiated.",
+    "important_dates": [
+      {"date_text": "01 January 2025", "normalized_date": "2025-01-01", "category": "past_date"},
+      {"date_text": "15 October 2026", "normalized_date": "2026-10-15", "category": "past_date"},
+      {"date_text": "within 15 days from receipt of this notice", "normalized_date": null, "category": "event_dependent_deadline"}
+    ],
+    "relevant_source_paragraphs": ["p_1_006", "p_1_010"],
+    "reference_summary": "This legal notice sent on behalf of tenant Priya Nair to landlord Arvind Deshmukh demands the refund of a Rs. 90,000/- security deposit paid under a 01 January 2025 rental agreement. Although Priya Nair vacated peacefully on 15 October 2026 after 30 days notice, the deposit was withheld without a damage invoice. The landlord is asked to refund Rs. 90,000/- within 15 days from receiving the notice before civil recovery proceedings begin.",
+    "qa_pairs": [
+      {
+        "question_id": "test_q1",
+        "question": "How much security deposit is being claimed and by when must it be refunded?",
+        "language": "en",
+        "question_type": "document_grounded",
+        "expected_answer": "The notice demands refund of Rs. 90,000/- within 15 days from receipt of the notice.",
+        "expected_keywords": ["90,000", "15 days", "receipt"]
+      },
+      {
+        "question_id": "test_q2",
+        "question": "किराये की सुरक्षा जमा राशि कितनी है?",
+        "language": "hi",
+        "question_type": "document_grounded",
+        "expected_answer": "नोटिस में 90,000 रुपये की सुरक्षा जमा राशि वापस करने की मांग की गई है।",
+        "expected_keywords": ["90,000"]
+      },
+      {
+        "question_id": "test_q3",
+        "question": "What was the monthly electricity bill amount in August 2026?",
+        "language": "en",
+        "question_type": "unanswerable",
+        "expected_answer": "I could not find sufficient supporting information in the available document to answer this confidently.",
+        "expected_keywords": ["sufficient"]
+      }
+    ]
+  },
+  {
+    "document_id": "doc_headingless_004",
+    "document_title": "Anita Sundaram vs Horizon Travel Portal",
+    "file_path": "data/raw/sample_headingless_order.pdf",
+    "facts": "Anita Sundaram booked domestic flight tickets on 05 May 2026 for Rs. 18,400/- through Horizon Travel Portal. When the airline cancelled the flight on 12 May 2026, the portal refunded only Rs. 14,000/-.",
+    "legal_issues": "Unfair trade practice under Section 35 of the Consumer Protection Act, 2019 for withholding Rs. 4,400/- of a cancelled flight refund.",
+    "court_order_or_conclusion": "Horizon Travel Portal is directed to refund the remaining Rs. 4,400/- along with Rs. 3,000/- compensation by 20 January 2027.",
+    "important_dates": [
+      {"date_text": "05 May 2026", "normalized_date": "2026-05-05", "category": "past_date"},
+      {"date_text": "20 January 2027", "normalized_date": "2027-01-20", "category": "explicit_deadline"}
+    ],
+    "relevant_source_paragraphs": ["p_1_003", "p_1_005"],
+    "reference_summary": "The Consumer Disputes Redressal Commission, Chennai directed Horizon Travel Portal to pay Anita Sundaram the withheld balance of Rs. 4,400/- plus Rs. 3,000/- compensation by 20 January 2027 after the portal deducted convenience fees from a Rs. 18,400/- ticket cancelled by the airline.",
+    "qa_pairs": [
+      {
+        "question_id": "test_q4",
+        "question": "How much total compensation and remaining refund was Horizon Travel Portal ordered to pay?",
+        "language": "en",
+        "question_type": "document_grounded",
+        "expected_answer": "Horizon Travel Portal was directed to refund the remaining Rs. 4,400/- along with Rs. 3,000/- compensation by 20 January 2027.",
+        "expected_keywords": ["4,400", "3,000", "20 January 2027"]
+      },
+      {
+        "question_id": "test_q5",
+        "question": "What is the statutory limitation period under Section 69 of the Consumer Protection Act, 2019?",
+        "language": "en",
+        "question_type": "requires_external_verification",
+        "expected_answer": "Under Section 69 of the Consumer Protection Act, 2019 (India Code), a complaint must be filed within two years from the date on which the cause of action arose unless delay is condoned.",
+        "expected_keywords": ["two years", "Section 69", "Consumer Protection Act"]
+      }
+    ]
+  }
+]
