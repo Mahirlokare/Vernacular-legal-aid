@@ -1,0 +1,163 @@
+"""Phase 7 tests for Deadline Extractor, NALSA Legal-Aid Rules Engine, and Complaint Draft Generator."""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from app.ingestion.pdf_parser import parse_pdf_document
+from app.schemas.complaint import ComplaintGenerateRequest
+from app.schemas.deadline import DateCategory
+from app.schemas.legal_aid import CourtForum, EligibilityOutcome, LegalAidCheckRequest
+from app.tools.complaint_generator import (
+    export_draft_to_docx,
+    export_draft_to_pdf,
+    extract_candidate_complaint_facts,
+    generate_complaint_draft,
+)
+from app.tools.deadline_extractor import extract_deadlines_from_document
+from app.tools.legal_aid_checker import evaluate_legal_aid_eligibility
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+RAW_DIR = PROJECT_ROOT / "data" / "raw"
+
+
+def test_deadline_extractor_classifies_explicit_hearing_past_and_conditional() -> None:
+    ref = date(2026, 12, 10)
+
+    # Consumer judgment: past purchase date, explicit 15 Dec 2026 deadline, future 12 Jan 2027 hearing
+    judgment = parse_pdf_document(
+        (RAW_DIR / "sample_consumer_judgment.pdf").read_bytes(),
+        "sample_consumer_judgment.pdf",
+        "doc_dl_1",
+    )
+    res_j = extract_deadlines_from_document(judgment, reference_date=ref)
+    cats = {item.category for item in res_j.items}
+    assert DateCategory.PAST_DATE in cats
+    assert DateCategory.EXPLICIT_DEADLINE in cats
+    assert DateCategory.FUTURE_HEARING_DATE in cats
+    assert all(item.paragraph_id and item.page_number >= 1 for item in res_j.items)
+
+    # Legal notice: event-dependent "within 15 days from receipt" must NOT invent a calendar date
+    notice = parse_pdf_document(
+        (RAW_DIR / "sample_legal_notice.pdf").read_bytes(),
+        "sample_legal_notice.pdf",
+        "doc_dl_2",
+    )
+    res_n = extract_deadlines_from_document(notice, reference_date=ref)
+    event_items = [i for i in res_n.items if i.category == DateCategory.EVENT_DEPENDENT_DEADLINE]
+    assert len(event_items) >= 1
+    assert event_items[0].normalized_date is None
+    assert event_items[0].requires_external_verification is True
+
+    # Document with no deadline: only historical past_date, zero explicit_deadline
+    no_dl = parse_pdf_document(
+        (RAW_DIR / "sample_no_deadline_order.pdf").read_bytes(),
+        "sample_no_deadline_order.pdf",
+        "doc_dl_3",
+    )
+    res_nd = extract_deadlines_from_document(no_dl, reference_date=ref)
+    assert all(i.category == DateCategory.PAST_DATE for i in res_nd.items)
+
+
+def test_nalsa_eligibility_rules_engine() -> None:
+    # 1. Categorical exemption (woman) regardless of income
+    woman_res = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(state_or_ut="Maharashtra", eligibility_category="woman", annual_income_inr=800000)
+    )
+    assert woman_res.outcome == EligibilityOutcome.APPEARS_TO_MEET
+    assert "Section 12(c)" in woman_res.applicable_rule
+
+    # 2. Income-based within Delhi ceiling (3,00,000)
+    delhi_ok = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(state_or_ut="Delhi", eligibility_category="none", annual_income_inr=250000)
+    )
+    assert delhi_ok.outcome == EligibilityOutcome.APPEARS_TO_MEET
+
+    # 3. Delhi senior citizen special ceiling (4,00,000)
+    delhi_senior = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(
+            state_or_ut="Delhi",
+            eligibility_category="none",
+            annual_income_inr=360000,
+            special_status="senior_citizen",
+        )
+    )
+    assert delhi_senior.outcome == EligibilityOutcome.APPEARS_TO_MEET
+
+    # 4. Income above ceiling
+    over_res = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(state_or_ut="Karnataka", eligibility_category="none", annual_income_inr=600000)
+    )
+    assert over_res.outcome == EligibilityOutcome.DOES_NOT_APPEAR_TO_MEET
+
+    # 5. Supreme Court ceiling (5,00,000)
+    sc_res = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(
+            state_or_ut="Gujarat",
+            court_forum=CourtForum.SUPREME_COURT,
+            eligibility_category="none",
+            annual_income_inr=450000,
+        )
+    )
+    assert sc_res.outcome == EligibilityOutcome.APPEARS_TO_MEET
+
+    # 6. Unlisted state must NOT assume threshold -> MORE_INFO_REQUIRED
+    unlisted_res = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(state_or_ut="Sikkim", eligibility_category="none", annual_income_inr=200000)
+    )
+    assert unlisted_res.outcome == EligibilityOutcome.MORE_INFO_REQUIRED
+
+    # 7. Missing income for non-exempt -> MORE_INFO_REQUIRED
+    missing_inc = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(state_or_ut="Delhi", eligibility_category="none", annual_income_inr=None)
+    )
+    assert missing_inc.outcome == EligibilityOutcome.MORE_INFO_REQUIRED
+
+
+def test_complaint_draft_requires_confirmation_flags_missing_and_exports() -> None:
+    judgment = parse_pdf_document(
+        (RAW_DIR / "sample_consumer_judgment.pdf").read_bytes(),
+        "sample_consumer_judgment.pdf",
+        "doc_cmp_1",
+    )
+    extracted = extract_candidate_complaint_facts(judgment)
+    assert extracted.suggested_fields["amount_paid_inr"] == "42,500"
+    assert "grievance_summary" in extracted.missing_required_fields
+
+    # Must reject unconfirmed draft generation
+    with pytest.raises(ValueError, match="User confirmation is required"):
+        generate_complaint_draft(
+            ComplaintGenerateRequest(confirmed_by_user=False, confirmed_fields={"complainant_name": "Ramesh"}),
+            owner_id="u1",
+        )
+
+    # Confirmed draft with partial info flags missing fields cleanly and exports DOCX & PDF
+    draft = generate_complaint_draft(
+        ComplaintGenerateRequest(
+            confirmed_by_user=True,
+            document_id="doc_cmp_1",
+            confirmed_fields={
+                "district_or_state_name": "Pune",
+                "complainant_name": "Ramesh Kulkarni",
+                "opposite_party_name": "Zenith Electronics Pvt. Ltd.",
+                "product_or_service": "Zenith Inverter Refrigerator ZR-320",
+                "amount_paid_inr": "42,500",
+            },
+        ),
+        owner_id="u1",
+    )
+    assert draft.is_preliminary is True
+    assert draft.legally_reviewed is False
+    assert draft.filed is False
+    assert "PRELIMINARY DRAFT" in draft.draft_text
+    assert "[MISSING: Complainant Complete Address & PIN]" in draft.draft_text
+    assert "complainant_address" in draft.missing_fields
+
+    docx_bytes = export_draft_to_docx(draft)
+    assert docx_bytes[:2] == b"PK"  # Valid ZIP/DOCX container
+
+    pdf_bytes = export_draft_to_pdf(draft)
+    assert pdf_bytes.startswith(b"%PDF-")
