@@ -1,0 +1,289 @@
+export const API_BASE =
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
+
+const TOKEN_STORAGE_KEY = "nyayasetu_session_token";
+
+export interface LanguageInfo {
+  code: string;
+  name: string;
+  native_name: string;
+  flores_code: string;
+}
+
+export interface DocumentStatusItem {
+  document_id: string;
+  filename: string;
+  status: "pending" | "processing" | "ready" | "failed";
+  page_count: number;
+  ocr_pages: number[];
+  error_message?: string | null;
+  created_at: string;
+}
+
+export interface CitationItem {
+  citation_id: string;
+  source_document: string;
+  page_number: number;
+  paragraph_id: string;
+  section_reference?: string | null;
+  original_source_text: string;
+  source_url: string;
+  source_type: string;
+  relevance_score: number;
+}
+
+export interface DisclaimerBlock {
+  items: string[];
+  referral_name: string;
+  referral_helpline: string;
+  referral_url: string;
+}
+
+export interface SummarySection {
+  key: string;
+  title: string;
+  content: string;
+  translated_content?: string | null;
+  citations: CitationItem[];
+}
+
+export interface StructuredSummary {
+  document_id: string;
+  language: string;
+  sections: SummarySection[];
+  uncertainties_and_missing_info: string[];
+  disclaimer: DisclaimerBlock;
+}
+
+export interface ExtractedParagraph {
+  document_id: string;
+  page_number: number;
+  paragraph_id: string;
+  order_index: number;
+  original_text: string;
+  extraction_method: string;
+  ocr_confidence?: number | null;
+  section_type: string;
+  section_heading?: string | null;
+}
+
+export interface GroundingReport {
+  original_answer: string;
+  verified_answer: string;
+  is_grounded: boolean;
+  insufficient_evidence: boolean;
+  requires_external_legal_info: boolean;
+  external_legal_note?: string | null;
+  removed_claims: string[];
+  citation_completeness: number;
+  citation_correctness: number;
+  citation_precision: number;
+}
+
+export interface QAResponse {
+  question: string;
+  document_id?: string | null;
+  language: string;
+  answer: string;
+  original_english_answer: string;
+  needs_document_upload: boolean;
+  insufficient_evidence: boolean;
+  evidence_breakdown: {
+    explicit_document_facts: string[];
+    verified_external_sources: string[];
+    inferred_or_uncertain: string[];
+    cannot_be_determined: string[];
+  };
+  citations: CitationItem[];
+  grounding?: GroundingReport | null;
+  possible_next_steps: string[];
+  disclaimer: DisclaimerBlock;
+  translation_engine: string;
+}
+
+export interface ExtractedDateItem {
+  date_id: string;
+  document_id: string;
+  original_expression: string;
+  normalized_date?: string | null;
+  category: string;
+  associated_event: string;
+  surrounding_sentence: string;
+  page_number: number;
+  paragraph_id: string;
+  reason: string;
+  requires_external_verification: boolean;
+  external_rule_reference?: string | null;
+}
+
+export interface ReminderItem {
+  reminder_id: string;
+  owner_id: string;
+  document_id: string;
+  date_id?: string | null;
+  title: string;
+  reminder_date: string;
+  notes: string;
+  confirmed_at: string;
+}
+
+export interface LegalAidResult {
+  outcome: string;
+  authority_name: string;
+  applicable_rule: string;
+  satisfied_criteria: string[];
+  missing_or_uncertain_criteria: string[];
+  plain_language_explanation: string;
+  translated_explanation?: string | null;
+  required_documents: string[];
+  official_sources: string[];
+  helpline: string;
+  disclaimer: string;
+}
+
+export interface ComplaintDraft {
+  draft_id: string;
+  owner_id: string;
+  template_id: string;
+  document_id?: string | null;
+  title: string;
+  draft_text: string;
+  confirmed_fields: Record<string, string>;
+  missing_fields: string[];
+  unverified_assumptions: string[];
+  is_preliminary: boolean;
+  legally_reviewed: boolean;
+  filed: boolean;
+  official_portal: string;
+  ejagriti_bundle_checklist: string[];
+  updated_at: string;
+}
+
+export async function ensureSessionToken(): Promise<string> {
+  if (typeof window !== "undefined") {
+    const existing = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (existing) return existing;
+  }
+  const resp = await fetch(`${API_BASE}/api/v1/auth/session`, { method: "POST" });
+  if (!resp.ok) {
+    throw new Error("Could not initialize a private session with the backend API.");
+  }
+  const data = await resp.json();
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(TOKEN_STORAGE_KEY, data.session_token);
+  }
+  return data.session_token;
+}
+
+async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = await ensureSessionToken();
+  const headers = new Headers(init.headers || {});
+  headers.set("X-Session-Token", token);
+  if (!(init.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  let resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  if (resp.status === 401 && typeof window !== "undefined") {
+    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    const freshToken = await ensureSessionToken();
+    headers.set("X-Session-Token", freshToken);
+    resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  }
+
+  if (!resp.ok) {
+    let msg = `Request failed (${resp.status})`;
+    try {
+      const errBody = await resp.json();
+      if (errBody?.detail) msg = String(errBody.detail);
+    } catch {
+      // ignore JSON parse error
+    }
+    throw new Error(msg);
+  }
+  return resp.json() as Promise<T>;
+}
+
+export const api = {
+  getLanguages: () => fetch(`${API_BASE}/api/v1/languages`).then((r) => r.json() as Promise<LanguageInfo[]>),
+  getPrivacyDisclosure: () => fetch(`${API_BASE}/api/v1/privacy/disclosure`).then((r) => r.json()),
+  listDocuments: () => apiFetch<DocumentStatusItem[]>("/api/v1/documents"),
+  uploadDocument: async (file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return apiFetch<{ document_id: string; filename: string; status: string; message: string; page_count: number; ocr_pages: number[] }>(
+      "/api/v1/documents/upload",
+      { method: "POST", body: fd }
+    );
+  },
+  deleteDocument: (docId: string) =>
+    apiFetch<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${docId}`, { method: "DELETE" }),
+  getSummary: (docId: string, language: string) =>
+    apiFetch<StructuredSummary>(`/api/v1/documents/${docId}/summary?language=${encodeURIComponent(language)}`),
+  getParagraphs: (docId: string, page?: number) =>
+    apiFetch<ExtractedParagraph[]>(
+      `/api/v1/documents/${docId}/paragraphs${page ? `?page=${page}` : ""}`
+    ),
+  askQuestion: (payload: { question: string; document_id?: string | null; language: string; include_external_sources?: boolean }) =>
+    apiFetch<QAResponse>("/api/v1/qa/ask", { method: "POST", body: JSON.stringify(payload) }),
+  extractDeadlines: (docId: string) =>
+    apiFetch<{ document_id: string; reference_date: string; items: ExtractedDateItem[]; note: string }>(
+      "/api/v1/deadlines/extract",
+      { method: "POST", body: JSON.stringify({ document_id: docId }) }
+    ),
+  confirmReminder: (payload: { document_id: string; date_id?: string | null; title: string; reminder_date: string; notes: string; confirmed: boolean }) =>
+    apiFetch<ReminderItem>("/api/v1/deadlines/reminders/confirm", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listReminders: (docId?: string) =>
+    apiFetch<ReminderItem[]>(`/api/v1/deadlines/reminders${docId ? `?document_id=${encodeURIComponent(docId)}` : ""}`),
+  checkLegalAid: (payload: {
+    state_or_ut: string;
+    court_forum: string;
+    eligibility_category: string;
+    annual_income_inr?: number | null;
+    special_status?: string | null;
+    language: string;
+  }) =>
+    apiFetch<LegalAidResult>("/api/v1/legal-aid/check", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  extractComplaintFacts: (docId: string) =>
+    apiFetch<{ document_id: string; suggested_fields: Record<string, string>; missing_required_fields: string[]; note: string }>(
+      "/api/v1/complaints/extract-facts",
+      { method: "POST", body: JSON.stringify({ document_id: docId }) }
+    ),
+  generateComplaintDraft: (payload: {
+    template_id?: string;
+    document_id?: string | null;
+    confirmed_by_user: boolean;
+    confirmed_fields: Record<string, string>;
+  }) =>
+    apiFetch<ComplaintDraft>("/api/v1/complaints/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateComplaintDraft: (draftId: string, draftText: string) =>
+    apiFetch<ComplaintDraft>(`/api/v1/complaints/${draftId}`, {
+      method: "PUT",
+      body: JSON.stringify({ draft_text: draftText }),
+    }),
+  downloadBlob: async (path: string, filename: string) => {
+    const token = await ensureSessionToken();
+    const resp = await fetch(`${API_BASE}${path}`, {
+      headers: { "X-Session-Token": token },
+    });
+    if (!resp.ok) throw new Error("Download failed.");
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  },
+};

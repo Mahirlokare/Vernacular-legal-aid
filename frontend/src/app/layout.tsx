@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { AppProvider } from "@/lib/context";
+import { Navbar } from "@/components/Navbar";
+import { DisclaimerBanner } from "@/components/DisclaimerBanner";
 
 export const metadata: Metadata = {
   title: "NyayaSetu | Vernacular Legal Aid & Judgment Simplifier",
@@ -14,7 +17,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
-      <body className="min-h-screen antialiased">{children}</body>
+      <body className="flex min-h-screen flex-col bg-slate-50 text-slate-900 antialiased">
+        <AppProvider>
+          <Navbar />
+          <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6">
+            {children}
+          </div>
+          <DisclaimerBanner />
+        </AppProvider>
+      </body>
     </html>
   );
 }
