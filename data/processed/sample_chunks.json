@@ -1,0 +1,298 @@
+[
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_73b48fc383a72693",
+    "original_text": "IN THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION, PUNE\nConsumer Complaint No. CC/2025/412\nDate of Judgment: 15 November 2026",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_73b48fc383a72693",
+      "chunk_index": 0,
+      "page_numbers": [
+        1
+      ],
+      "primary_page": 1,
+      "paragraph_ids": [
+        "p_1_001",
+        "p_1_002",
+        "p_1_003"
+      ],
+      "primary_paragraph_id": "p_1_001",
+      "section_type": "case_details",
+      "section_heading": "IN THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION, PUNE",
+      "parent_section": "IN THE DISTRICT CONSUMER DISPUTES REDRESSAL COMMISSION, PUNE",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [],
+      "dates_mentioned": [
+        "15 November 2026"
+      ],
+      "case_references": [
+        "Complaint No. CC/2025/412"
+      ]
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_6cfea0d7a7477a43",
+    "original_text": "BETWEEN:\nRamesh Kulkarni, residing at Kothrud, Pune ... Complainant",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_6cfea0d7a7477a43",
+      "chunk_index": 1,
+      "page_numbers": [
+        1
+      ],
+      "primary_page": 1,
+      "paragraph_ids": [
+        "p_1_004",
+        "p_1_005"
+      ],
+      "primary_paragraph_id": "p_1_004",
+      "section_type": "case_details",
+      "section_heading": "BETWEEN:",
+      "parent_section": "BETWEEN:",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [],
+      "dates_mentioned": [],
+      "case_references": []
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_f0ac9b1068090815",
+    "original_text": "VERSUS\nZenith Electronics Pvt. Ltd., Mumbai ... Opposite Party",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_f0ac9b1068090815",
+      "chunk_index": 2,
+      "page_numbers": [
+        1
+      ],
+      "primary_page": 1,
+      "paragraph_ids": [
+        "p_1_006",
+        "p_1_007"
+      ],
+      "primary_paragraph_id": "p_1_006",
+      "section_type": "case_details",
+      "section_heading": "VERSUS",
+      "parent_section": "VERSUS",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [],
+      "dates_mentioned": [],
+      "case_references": []
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_ab3192bbd806ea8d",
+    "original_text": "FACTS OF THE CASE:\n1. The Complainant purchased a Zenith Inverter Refrigerator (Model ZR-320) from the Opposite Party on 10 March 2026 vide Invoice No. INV-88421 for Rs. 42,500/-.\n2. Within twenty days of installation, on 30 March 2026, the compressor failed completely. Despite written complaints dated 02 April 2026 and 18 April 2026, the Opposite Party neither repaired nor replaced the defective appliance.",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_ab3192bbd806ea8d",
+      "chunk_index": 3,
+      "page_numbers": [
+        1
+      ],
+      "primary_page": 1,
+      "paragraph_ids": [
+        "p_1_008",
+        "p_1_009",
+        "p_1_010"
+      ],
+      "primary_paragraph_id": "p_1_008",
+      "section_type": "facts",
+      "section_heading": "FACTS OF THE CASE:",
+      "parent_section": "FACTS OF THE CASE:",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [],
+      "dates_mentioned": [
+        "10 March 2026",
+        "30 March 2026",
+        "02 April 2026",
+        "18 April 2026"
+      ],
+      "case_references": []
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_cb306bd408c779f9",
+    "original_text": "LEGAL ISSUES:\nWhether selling a defective refrigerator and failing to honour the 2-year warranty constitutes deficiency in service and unfair trade practice under Section 2(7) and Section 35 of the Consumer Protection Act, 2019.",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_cb306bd408c779f9",
+      "chunk_index": 4,
+      "page_numbers": [
+        1
+      ],
+      "primary_page": 1,
+      "paragraph_ids": [
+        "p_1_011",
+        "p_1_012"
+      ],
+      "primary_paragraph_id": "p_1_011",
+      "section_type": "issues",
+      "section_heading": "LEGAL ISSUES:",
+      "parent_section": "LEGAL ISSUES:",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [
+        "Section 2(7)",
+        "Section 35 of the Consumer Protection Act, 2019"
+      ],
+      "dates_mentioned": [],
+      "case_references": []
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_a368182f64959a0c",
+    "original_text": "ARGUMENTS OF THE PARTIES:\nThe Complainant argued that multiple service tickets remained unresolved for over six months. The Opposite Party contended that voltage fluctuation caused the compressor damage, though no technician inspection report was produced.",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_a368182f64959a0c",
+      "chunk_index": 5,
+      "page_numbers": [
+        1
+      ],
+      "primary_page": 1,
+      "paragraph_ids": [
+        "p_1_013",
+        "p_1_014"
+      ],
+      "primary_paragraph_id": "p_1_013",
+      "section_type": "arguments",
+      "section_heading": "ARGUMENTS OF THE PARTIES:",
+      "parent_section": "ARGUMENTS OF THE PARTIES:",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [],
+      "dates_mentioned": [],
+      "case_references": []
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_b9b82d4c3b5d86bd",
+    "original_text": "RELEVANT LAWS AND SECTIONS:\nThe Commission examined Section 2(7), Section 34, Section 35, and Section 69 of the Consumer Protection Act, 2019.",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_b9b82d4c3b5d86bd",
+      "chunk_index": 6,
+      "page_numbers": [
+        2
+      ],
+      "primary_page": 2,
+      "paragraph_ids": [
+        "p_2_001",
+        "p_2_002"
+      ],
+      "primary_paragraph_id": "p_2_001",
+      "section_type": "relevant_laws",
+      "section_heading": "RELEVANT LAWS AND SECTIONS:",
+      "parent_section": "RELEVANT LAWS AND SECTIONS:",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [
+        "Section 2(7)",
+        "Section 34",
+        "Section 35",
+        "Section 69 of the Consumer Protection Act, 2019"
+      ],
+      "dates_mentioned": [],
+      "case_references": []
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_9edd7d82668715d2",
+    "original_text": "COURT REASONING:\nThe burden of proving external voltage damage rested on the Opposite Party once the defect occurred within the warranty period. No technical report was filed on record. Therefore, deficiency in service is clearly established.",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_9edd7d82668715d2",
+      "chunk_index": 7,
+      "page_numbers": [
+        2
+      ],
+      "primary_page": 2,
+      "paragraph_ids": [
+        "p_2_003",
+        "p_2_004"
+      ],
+      "primary_paragraph_id": "p_2_003",
+      "section_type": "court_reasoning",
+      "section_heading": "COURT REASONING:",
+      "parent_section": "COURT REASONING:",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [],
+      "dates_mentioned": [],
+      "case_references": []
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_40e943f505e1509c",
+    "original_text": "FINAL ORDER:\n1. The complaint is partly allowed.\n2. The Opposite Party is directed to refund Rs. 42,500/- with 9% per annum interest from 02 April 2026 and pay Rs. 10,000/- as compensation for mental agony plus Rs. 5,000/- toward litigation costs.",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_40e943f505e1509c",
+      "chunk_index": 8,
+      "page_numbers": [
+        2
+      ],
+      "primary_page": 2,
+      "paragraph_ids": [
+        "p_2_005",
+        "p_2_006",
+        "p_2_007"
+      ],
+      "primary_paragraph_id": "p_2_005",
+      "section_type": "final_order",
+      "section_heading": "FINAL ORDER:",
+      "parent_section": "FINAL ORDER:",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [],
+      "dates_mentioned": [
+        "02 April 2026"
+      ],
+      "case_references": []
+    }
+  },
+  {
+    "chunk_id": "chk_doc_consumer_judgment_001_f585d3840730c69e",
+    "original_text": "IMPORTANT DATES AND COMPLIANCE:\nThe Opposite Party must comply with this order and pay the awarded sum on or before 15 December 2026 (within 30 days from the date of this order).\nA compliance reporting hearing is scheduled for 12 January 2027.",
+    "metadata": {
+      "document_id": "doc_consumer_judgment_001",
+      "chunk_id": "chk_doc_consumer_judgment_001_f585d3840730c69e",
+      "chunk_index": 9,
+      "page_numbers": [
+        2
+      ],
+      "primary_page": 2,
+      "paragraph_ids": [
+        "p_2_008",
+        "p_2_009",
+        "p_2_010"
+      ],
+      "primary_paragraph_id": "p_2_008",
+      "section_type": "important_dates",
+      "section_heading": "IMPORTANT DATES AND COMPLIANCE:",
+      "parent_section": "IMPORTANT DATES AND COMPLIANCE:",
+      "document_type": "court_judgment",
+      "source_url": "",
+      "language": "en",
+      "legal_citations": [],
+      "dates_mentioned": [
+        "15 December 2026",
+        "12 January 2027"
+      ],
+      "case_references": []
+    }
+  }
+]

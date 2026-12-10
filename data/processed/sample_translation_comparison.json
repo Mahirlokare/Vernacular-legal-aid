@@ -1,0 +1,59 @@
+[
+  {
+    "original_text": "FINAL ORDER:\n1. The complaint is partly allowed.\n2. The Opposite Party is directed to refund Rs. 42,500/- with 9% per annum interest from 02 April 2026 and pay Rs. 10,000/- as compensation for mental agony plus Rs. 5,000/- toward litigation costs.",
+    "translated_text": "FINAL आदेश:\n1. The complaint is आंशिक रूप से स्वीकार किया गया.\n2. The विपक्षी पक्ष is directed to वापसी (रिफंड) Rs. 42,500/- with 9% per annum interest from 02 April 2026 and pay Rs. 10,000/- as मुआवजा for mental agony plus Rs. 5,000/- toward मुकदमे का खर्च.",
+    "source_language": "en",
+    "target_language": "hi",
+    "translation_engine": "glossary_fallback",
+    "preserved_terms": [
+      "Rs. 42,500/-",
+      "02 April 2026",
+      "Rs. 10,000/-",
+      "Rs. 5,000/-"
+    ],
+    "term_mappings": {
+      "__TERM_0__": "Rs. 42,500/-",
+      "__TERM_1__": "02 April 2026",
+      "__TERM_2__": "Rs. 10,000/-",
+      "__TERM_3__": "Rs. 5,000/-"
+    }
+  },
+  {
+    "original_text": "FINAL ORDER:\n1. The complaint is partly allowed.\n2. The Opposite Party is directed to refund Rs. 42,500/- with 9% per annum interest from 02 April 2026 and pay Rs. 10,000/- as compensation for mental agony plus Rs. 5,000/- toward litigation costs.",
+    "translated_text": "FINAL आदेश:\n1. The complaint is अंशतः मंजूर.\n2. The विरुद्ध पक्ष is directed to परतावा Rs. 42,500/- with 9% per annum interest from 02 April 2026 and pay Rs. 10,000/- as भरपाई for mental agony plus Rs. 5,000/- toward खटल्याचा खर्च.",
+    "source_language": "en",
+    "target_language": "mr",
+    "translation_engine": "glossary_fallback",
+    "preserved_terms": [
+      "Rs. 42,500/-",
+      "02 April 2026",
+      "Rs. 10,000/-",
+      "Rs. 5,000/-"
+    ],
+    "term_mappings": {
+      "__TERM_0__": "Rs. 42,500/-",
+      "__TERM_1__": "02 April 2026",
+      "__TERM_2__": "Rs. 10,000/-",
+      "__TERM_3__": "Rs. 5,000/-"
+    }
+  },
+  {
+    "original_text": "FINAL ORDER:\n1. The complaint is partly allowed.\n2. The Opposite Party is directed to refund Rs. 42,500/- with 9% per annum interest from 02 April 2026 and pay Rs. 10,000/- as compensation for mental agony plus Rs. 5,000/- toward litigation costs.",
+    "translated_text": "FINAL உத்தரவு:\n1. The complaint is பகுதியளவு அனுமதிக்கப்பட்டது.\n2. The எதிர்மனுதாரர் is directed to திரும்பப் பெறுதல் Rs. 42,500/- with 9% per annum interest from 02 April 2026 and pay Rs. 10,000/- as இழப்பீடு for mental agony plus Rs. 5,000/- toward வழக்குச் செலவு.",
+    "source_language": "en",
+    "target_language": "ta",
+    "translation_engine": "glossary_fallback",
+    "preserved_terms": [
+      "Rs. 42,500/-",
+      "02 April 2026",
+      "Rs. 10,000/-",
+      "Rs. 5,000/-"
+    ],
+    "term_mappings": {
+      "__TERM_0__": "Rs. 42,500/-",
+      "__TERM_1__": "02 April 2026",
+      "__TERM_2__": "Rs. 10,000/-",
+      "__TERM_3__": "Rs. 5,000/-"
+    }
+  }
+]
