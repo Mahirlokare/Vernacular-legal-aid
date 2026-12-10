@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { CitationItem } from "@/lib/api";
+import { ExternalLinkIcon, QuoteIcon } from "./Icons";
 
 export function CitationCard({
   citation,
@@ -15,41 +16,46 @@ export function CitationCard({
   const isExternal = citation.source_type === "external_legal_source";
 
   return (
-    <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
+    <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)]/70 p-3 text-xs transition hover:border-[var(--border-strong)]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`rounded px-2 py-0.5 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-semibold ${
               isExternal
-                ? "bg-emerald-100 text-emerald-900"
-                : "bg-indigo-100 text-indigo-900"
+                ? "bg-[var(--status-verified-soft)] text-[var(--status-verified)]"
+                : "bg-[var(--accent-navy-soft)] text-[var(--accent-navy)]"
             }`}
           >
-            {isExternal ? "Verified External Statute" : "Uploaded Document"}
+            <QuoteIcon className="h-3 w-3" />
+            {isExternal ? "Verified Statute" : "Uploaded PDF"}
           </span>
-          <span className="font-medium text-slate-800">
+          <span className="font-mono text-[11px] font-semibold text-[var(--ink-primary)]">
             Page {citation.page_number} · {citation.paragraph_id}
           </span>
           {citation.section_reference && (
-            <span className="text-xs text-slate-600">({citation.section_reference})</span>
+            <span className="text-[11px] text-[var(--ink-muted)]">
+              ({citation.section_reference.replaceAll("_", " ")})
+            </span>
           )}
         </div>
-        <div className="flex items-center gap-3">
+
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            className="text-xs font-semibold text-indigo-700 underline"
+            aria-expanded={expanded}
+            className="font-semibold text-[var(--accent-navy)] underline underline-offset-2 hover:text-[var(--accent-navy-hover)]"
           >
-            {expanded ? "Hide original paragraph" : "View original paragraph"}
+            {expanded ? "Hide verbatim text" : "View verbatim text"}
           </button>
           {!isExternal && (documentId || citation.source_document) && (
             <Link
-              href={`/documents/${documentId || citation.source_document}/evidence?para=${encodeURIComponent(
-                citation.paragraph_id
-              )}`}
-              className="text-xs font-semibold text-slate-700 underline"
+              href={`/evidence?id=${encodeURIComponent(
+                documentId || citation.source_document
+              )}&para=${encodeURIComponent(citation.paragraph_id)}`}
+              className="font-medium text-[var(--ink-secondary)] underline underline-offset-2 hover:text-[var(--ink-primary)]"
             >
-              Open in Evidence View
+              Inspect in Evidence
             </Link>
           )}
           {citation.source_url && (
@@ -57,16 +63,16 @@ export function CitationCard({
               href={citation.source_url}
               target="_blank"
               rel="noreferrer"
-              className="text-xs font-semibold text-emerald-700 underline"
+              className="inline-flex items-center gap-1 font-semibold text-[var(--status-verified)] underline underline-offset-2"
             >
-              Official Source
+              Official Portal <ExternalLinkIcon className="h-3 w-3" />
             </a>
           )}
         </div>
       </div>
 
       {expanded && (
-        <blockquote className="mt-2 border-l-4 border-indigo-400 bg-white p-2.5 text-xs leading-relaxed text-slate-800">
+        <blockquote className="mt-2.5 border-l-2 border-[var(--accent-navy)] bg-[var(--bg-surface)] px-3 py-2 text-xs leading-relaxed text-[var(--ink-primary)]">
           {citation.original_source_text}
         </blockquote>
       )}

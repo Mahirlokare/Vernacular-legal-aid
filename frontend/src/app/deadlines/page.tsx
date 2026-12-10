@@ -2,18 +2,21 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { EmptyState, InlineAlert, LoadingSkeleton } from "@/components/Feedback";
+import { CalendarIcon, CheckCircleIcon } from "@/components/Icons";
 import { api, ExtractedDateItem, ReminderItem } from "@/lib/api";
 import { useAppContext } from "@/lib/context";
+import { SAMPLE_DOC_ID } from "@/lib/sampleFixture";
 
 export default function DeadlinesPage() {
   const { activeDocId, documents, setActiveDocId } = useAppContext();
-  const [selectedDoc, setSelectedDoc] = useState(activeDocId || "");
+  const [selectedDoc, setSelectedDoc] = useState(activeDocId || SAMPLE_DOC_ID);
   const [items, setItems] = useState<ExtractedDateItem[]>([]);
   const [reminders, setReminders] = useState<ReminderItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
-  // Reminder confirmation modal/panel state
   const [confirmTarget, setConfirmTarget] = useState<ExtractedDateItem | null>(null);
   const [remTitle, setRemTitle] = useState("");
   const [remDate, setRemDate] = useState("");
@@ -21,19 +24,21 @@ export default function DeadlinesPage() {
   const [confirmedBox, setConfirmedBox] = useState(false);
 
   useEffect(() => {
-    if (activeDocId && !selectedDoc) setSelectedDoc(activeDocId);
-  }, [activeDocId, selectedDoc]);
+    if (activeDocId) setSelectedDoc(activeDocId);
+  }, [activeDocId]);
 
   useEffect(() => {
-    api
-      .listReminders(selectedDoc || undefined)
-      .then(setReminders)
-      .catch(() => setReminders([]));
+    if (selectedDoc && selectedDoc !== SAMPLE_DOC_ID) {
+      api
+        .listReminders(selectedDoc)
+        .then(setReminders)
+        .catch(() => setReminders([]));
+    }
   }, [selectedDoc]);
 
   const handleExtract = async () => {
     if (!selectedDoc) {
-      setError("Please select or upload a document first.");
+      setError("Please select a document first.");
       return;
     }
     setLoading(true);
@@ -49,6 +54,7 @@ export default function DeadlinesPage() {
   };
 
   const openConfirm = (item: ExtractedDateItem) => {
+    setSaveSuccess(null);
     setConfirmTarget(item);
     setRemTitle(item.associated_event.slice(0, 80));
     setRemDate(item.normalized_date || "");
@@ -64,6 +70,25 @@ export default function DeadlinesPage() {
       return;
     }
     setError(null);
+    if (selectedDoc === SAMPLE_DOC_ID) {
+      setReminders((prev) => [
+        ...prev,
+        {
+          reminder_id: `local_${Date.now()}`,
+          owner_id: "sample_session",
+          document_id: selectedDoc,
+          date_id: confirmTarget.date_id,
+          title: remTitle,
+          reminder_date: remDate,
+          notes: remNotes,
+          confirmed_at: new Date().toISOString(),
+        },
+      ]);
+      setConfirmTarget(null);
+      setSaveSuccess("Confirmed reminder added to your local session list.");
+      return;
+    }
+
     try {
       await api.confirmReminder({
         document_id: selectedDoc,
@@ -74,6 +99,7 @@ export default function DeadlinesPage() {
         confirmed: true,
       });
       setConfirmTarget(null);
+      setSaveSuccess("Confirmed reminder saved.");
       const updated = await api.listReminders(selectedDoc);
       setReminders(updated);
     } catch (err) {
@@ -81,31 +107,41 @@ export default function DeadlinesPage() {
     }
   };
 
+  const counts = {
+    explicit: items.filter((i) => i.category === "explicit_deadline").length,
+    hearing: items.filter((i) => i.category === "future_hearing_date").length,
+    eventDep: items.filter((i) => i.category === "event_dependent_deadline").length,
+    past: items.filter((i) => i.category === "past_date").length,
+  };
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">Deadlines &amp; Important Dates</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Distinguishes past dates, future hearings, explicit deadlines, and event-dependent
-          timelines. Reminders are never created automatically — you must verify and confirm first.
+      <div className="border-b border-[var(--border-subtle)] pb-5">
+        <h1 className="font-editorial text-3xl font-medium text-[var(--ink-primary)]">
+          Deadlines &amp; Compliance Timeline
+        </h1>
+        <p className="mt-1 text-sm text-[var(--ink-secondary)]">
+          Separates explicit deadlines and upcoming hearings from historical dates and
+          event-dependent periods. Reminders are never auto-created without your confirmation.
         </p>
       </div>
 
-      <div className="flex flex-wrap items-end gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+      {/* Document Selector Toolbar */}
+      <div className="flex flex-wrap items-end gap-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
         <div className="min-w-[260px] flex-1">
-          <label htmlFor="dl-doc-select" className="block text-xs font-semibold text-slate-700">
-            Select Ready Document
+          <label htmlFor="dl-doc-select" className="block text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+            Source Document
           </label>
           <select
             id="dl-doc-select"
             value={selectedDoc}
             onChange={(e) => {
               setSelectedDoc(e.target.value);
-              if (e.target.value) setActiveDocId(e.target.value);
+              if (e.target.value && e.target.value !== SAMPLE_DOC_ID) setActiveDocId(e.target.value);
             }}
-            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="mt-1.5 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
           >
-            <option value="">-- Choose a document --</option>
+            <option value={SAMPLE_DOC_ID}>Sample Judgment (Pune Consumer Order)</option>
             {documents
               .filter((d) => d.status === "ready")
               .map((d) => (
@@ -120,144 +156,245 @@ export default function DeadlinesPage() {
           type="button"
           onClick={handleExtract}
           disabled={loading}
-          className="rounded-lg bg-indigo-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-60"
+          className="inline-flex items-center gap-2 rounded-md bg-[var(--accent-navy)] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[var(--accent-navy-hover)] disabled:opacity-60"
         >
+          <CalendarIcon className="h-4 w-4" />
           {loading ? "Extracting Dates..." : "Extract Dates & Deadlines"}
         </button>
       </div>
 
-      {error && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          {error}
+      {/* Category Summary Strip */}
+      {items.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="text-[10px] font-bold uppercase text-[var(--accent-terracotta)]">
+              Explicit Deadlines
+            </div>
+            <div className="mt-0.5 font-mono text-xl font-semibold text-[var(--ink-primary)]">
+              {counts.explicit}
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="text-[10px] font-bold uppercase text-[var(--accent-navy)]">
+              Future Hearings
+            </div>
+            <div className="mt-0.5 font-mono text-xl font-semibold text-[var(--ink-primary)]">
+              {counts.hearing}
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="text-[10px] font-bold uppercase text-[var(--status-caution)]">
+              Event-Dependent
+            </div>
+            <div className="mt-0.5 font-mono text-xl font-semibold text-[var(--ink-primary)]">
+              {counts.eventDep}
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
+              Historical / Past
+            </div>
+            <div className="mt-0.5 font-mono text-xl font-semibold text-[var(--ink-primary)]">
+              {counts.past}
+            </div>
+          </div>
         </div>
       )}
 
-      {items.length > 0 && (
-        <div className="space-y-3">
-          <h2 className="text-lg font-bold text-slate-900">Extracted Dates ({items.length})</h2>
-          {items.map((item) => (
-            <div key={item.date_id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-xs space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded bg-indigo-100 px-2 py-0.5 text-xs font-bold uppercase text-indigo-900">
-                    {item.category.replaceAll("_", " ")}
-                  </span>
-                  <span className="font-semibold text-slate-900">{item.original_expression}</span>
-                  {item.normalized_date && (
-                    <span className="text-xs text-slate-600">({item.normalized_date})</span>
+      {error && <InlineAlert variant="error">{error}</InlineAlert>}
+      {saveSuccess && <InlineAlert variant="success">{saveSuccess}</InlineAlert>}
+      {loading && <LoadingSkeleton rows={3} />}
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left 7 Cols: Chronological Compliance Timeline */}
+        <div className="space-y-3 lg:col-span-7">
+          {!loading && items.length === 0 ? (
+            <EmptyState
+              icon={<CalendarIcon className="h-5 w-5" />}
+              title="No dates extracted yet"
+              description="Click 'Extract Dates & Deadlines' above to inspect compliance dates, hearing schedules, and conditional timelines."
+              actionLabel="Extract Dates Now"
+              onAction={handleExtract}
+            />
+          ) : (
+            items.map((item) => {
+              const borderAccent =
+                item.category === "explicit_deadline"
+                  ? "border-l-[var(--accent-terracotta)]"
+                  : item.category === "future_hearing_date"
+                  ? "border-l-[var(--accent-navy)]"
+                  : item.category === "event_dependent_deadline"
+                  ? "border-l-[var(--status-caution)]"
+                  : "border-l-[var(--border-strong)]";
+
+              return (
+                <article
+                  key={item.date_id}
+                  className={`rounded-lg border border-[var(--border-subtle)] border-l-4 ${borderAccent} bg-[var(--bg-surface)] p-4 space-y-2.5`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-[var(--bg-muted)] px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-[var(--ink-primary)]">
+                        {item.category.replaceAll("_", " ")}
+                      </span>
+                      <span className="font-semibold text-[var(--ink-primary)]">
+                        {item.original_expression}
+                      </span>
+                      {item.normalized_date && (
+                        <span className="font-mono text-xs text-[var(--ink-muted)]">
+                          ({item.normalized_date})
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openConfirm(item)}
+                      className="rounded border border-[var(--accent-navy)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-navy)] hover:bg-[var(--accent-navy-soft)]"
+                    >
+                      Review &amp; Set Reminder
+                    </button>
+                  </div>
+
+                  <p className="text-sm text-[var(--ink-primary)]">{item.surrounding_sentence}</p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-secondary)]">
+                    <span>{item.reason}</span>
+                    <Link
+                      href={`/evidence?id=${encodeURIComponent(item.document_id)}&para=${encodeURIComponent(
+                        item.paragraph_id
+                      )}`}
+                      className="font-mono text-[11px] font-semibold text-[var(--accent-navy)] underline"
+                    >
+                      Page {item.page_number} · {item.paragraph_id}
+                    </Link>
+                  </div>
+
+                  {item.requires_external_verification && (
+                    <p className="rounded bg-[var(--status-caution-soft)] px-2.5 py-1.5 text-xs text-[var(--status-caution)]">
+                      Verification needed:{" "}
+                      {item.external_rule_reference || "Confirm trigger date or statutory rule."}
+                    </p>
                   )}
-                </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+
+        {/* Right 5 Cols: Reminder Confirmation Drawer & Saved Reminders */}
+        <div className="space-y-5 lg:col-span-5">
+          {confirmTarget && (
+            <form
+              onSubmit={handleSaveReminder}
+              className="space-y-3.5 rounded-lg border-2 border-[var(--accent-navy)] bg-[var(--bg-surface)] p-5"
+            >
+              <h2 className="font-editorial text-xl font-medium text-[var(--ink-primary)]">
+                Confirm Reminder
+              </h2>
+              <p className="text-xs text-[var(--ink-secondary)]">
+                Reviewing: <strong>{confirmTarget.original_expression}</strong>
+              </p>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--ink-primary)]">
+                  Reminder Title
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={remTitle}
+                  onChange={(e) => setRemTitle(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--ink-primary)]">
+                  Confirmed Calendar Date
+                </label>
+                <input
+                  type="date"
+                  required
+                  value={remDate}
+                  onChange={(e) => setRemDate(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-[var(--ink-primary)]">
+                  Source Reference Notes
+                </label>
+                <input
+                  type="text"
+                  value={remNotes}
+                  onChange={(e) => setRemNotes(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <label className="flex cursor-pointer items-start gap-2 text-xs font-medium text-[var(--ink-primary)]">
+                <input
+                  type="checkbox"
+                  checked={confirmedBox}
+                  onChange={(e) => setConfirmedBox(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 accent-[var(--accent-navy)]"
+                />
+                I verified this date against the original paragraph and confirm saving this
+                reminder.
+              </label>
+
+              <div className="flex gap-2.5 pt-1">
+                <button
+                  type="submit"
+                  className="rounded-md bg-[var(--accent-navy)] px-4 py-2 text-xs font-semibold text-white hover:bg-[var(--accent-navy-hover)]"
+                >
+                  Save Confirmed Reminder
+                </button>
                 <button
                   type="button"
-                  onClick={() => openConfirm(item)}
-                  className="rounded border border-indigo-300 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-800 hover:bg-indigo-100"
+                  onClick={() => setConfirmTarget(null)}
+                  className="rounded-md border border-[var(--border-strong)] px-4 py-2 text-xs font-semibold text-[var(--ink-secondary)]"
                 >
-                  Review &amp; Set Reminder
+                  Cancel
                 </button>
               </div>
-              <p className="text-sm text-slate-800">{item.surrounding_sentence}</p>
-              <p className="text-xs text-slate-600">
-                <strong>Reason:</strong> {item.reason} ·{" "}
-                <Link
-                  href={`/documents/${item.document_id}/evidence?para=${item.paragraph_id}`}
-                  className="underline text-indigo-700"
-                >
-                  Page {item.page_number} ({item.paragraph_id})
-                </Link>
+            </form>
+          )}
+
+          <section className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+              <h2 className="font-editorial text-lg font-medium text-[var(--ink-primary)]">
+                Confirmed Reminders
+              </h2>
+              <span className="font-mono text-xs text-[var(--ink-muted)]">{reminders.length}</span>
+            </div>
+
+            {reminders.length === 0 ? (
+              <p className="text-xs text-[var(--ink-secondary)]">
+                No confirmed reminders saved yet. Select any extracted date to verify and add it.
               </p>
-              {item.requires_external_verification && (
-                <p className="text-xs font-medium text-amber-800">
-                  Requires verification: {item.external_rule_reference || "Confirm trigger date or statutory rule."}
-                </p>
-              )}
-            </div>
-          ))}
+            ) : (
+              <ul className="divide-y divide-[var(--border-subtle)]">
+                {reminders.map((r) => (
+                  <li key={r.reminder_id} className="py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-[var(--ink-primary)]">
+                      <CheckCircleIcon className="h-4 w-4 text-[var(--status-verified)]" />
+                      <span className="font-mono text-xs text-[var(--accent-terracotta)]">
+                        {r.reminder_date}
+                      </span>
+                      <span>— {r.title}</span>
+                    </div>
+                    {r.notes && (
+                      <p className="mt-0.5 pl-5 text-xs text-[var(--ink-muted)]">{r.notes}</p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
         </div>
-      )}
-
-      {confirmTarget && (
-        <form
-          onSubmit={handleSaveReminder}
-          className="rounded-xl border-2 border-indigo-400 bg-indigo-50/40 p-5 space-y-4"
-        >
-          <h3 className="text-base font-bold text-slate-900">
-            Confirm Reminder for &ldquo;{confirmTarget.original_expression}&rdquo;
-          </h3>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">Reminder Title</label>
-              <input
-                type="text"
-                required
-                value={remTitle}
-                onChange={(e) => setRemTitle(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-700">Confirmed Calendar Date</label>
-              <input
-                type="date"
-                required
-                value={remDate}
-                onChange={(e) => setRemDate(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              />
-            </div>
-          </div>
-          <div>
-            <label className="block text-xs font-semibold text-slate-700">Notes</label>
-            <input
-              type="text"
-              value={remNotes}
-              onChange={(e) => setRemNotes(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-            />
-          </div>
-          <label className="flex items-center gap-2 text-sm font-medium text-slate-800">
-            <input
-              type="checkbox"
-              checked={confirmedBox}
-              onChange={(e) => setConfirmedBox(e.target.checked)}
-              className="h-4 w-4"
-            />
-            I have verified this date against the original document and confirm saving this reminder.
-          </label>
-          <div className="flex gap-3">
-            <button
-              type="submit"
-              className="rounded-lg bg-indigo-700 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-800"
-            >
-              Save Confirmed Reminder
-            </button>
-            <button
-              type="button"
-              onClick={() => setConfirmTarget(null)}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
-            >
-              Cancel
-            </button>
-          </div>
-        </form>
-      )}
-
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
-        <h2 className="text-lg font-bold text-slate-900">Your Confirmed Reminders ({reminders.length})</h2>
-        {reminders.length === 0 ? (
-          <p className="mt-2 text-sm text-slate-600">No confirmed reminders saved yet.</p>
-        ) : (
-          <ul className="mt-3 space-y-2">
-            {reminders.map((r) => (
-              <li key={r.reminder_id} className="rounded-lg border border-slate-200 p-3 text-sm">
-                <div className="font-semibold text-slate-900">
-                  {r.reminder_date} — {r.title}
-                </div>
-                {r.notes && <div className="text-xs text-slate-600">{r.notes}</div>}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      </div>
     </div>
   );
 }

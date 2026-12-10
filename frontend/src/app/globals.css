@@ -1,12 +1,92 @@
 @import "tailwindcss";
 
 :root {
-  --bg-page: #f8fafc;
-  --text-primary: #0f172a;
+  --bg-canvas: #f7f4ee;
+  --bg-surface: #fffefa;
+  --bg-muted: #efece4;
+  --bg-elevated: #ffffff;
+
+  --ink-primary: #171b21;
+  --ink-secondary: #434a54;
+  --ink-muted: #69707a;
+
+  --border-subtle: #e2dacb;
+  --border-strong: #c9bea9;
+
+  --accent-navy: #1b365d;
+  --accent-navy-hover: #122645;
+  --accent-navy-soft: #ebf0f6;
+
+  --accent-terracotta: #9a3f2b;
+  --accent-terracotta-soft: #f9efea;
+
+  --status-verified: #1f5e43;
+  --status-verified-soft: #ebf5f0;
+  --status-caution: #8a530b;
+  --status-caution-soft: #fdf6e9;
+  --status-danger: #9b2226;
+  --status-danger-soft: #fbefef;
+
+  --font-serif-stack: "Newsreader", "Iowan Old Style", "Palatino Linotype", Georgia, "Times New Roman", serif;
+  --font-sans-stack: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, "Noto Sans Devanagari", "Noto Sans Tamil", sans-serif;
+  --font-mono-stack: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+}
+
+@theme inline {
+  --font-serif: var(--font-serif-stack);
+  --font-sans: var(--font-sans-stack);
+  --font-mono: var(--font-mono-stack);
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-sans-stack);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+.font-editorial {
+  font-family: var(--font-serif-stack);
+  letter-spacing: -0.015em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-navy);
+  outline-offset: 2px;
+}
+
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton {
+  background: linear-gradient(90deg, #ede7dc 25%, #f5f1e8 50%, #ede7dc 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.6s infinite linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

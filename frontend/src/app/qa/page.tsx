@@ -3,22 +3,32 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CitationCard } from "@/components/CitationCard";
+import { EmptyState, InlineAlert, LoadingSkeleton } from "@/components/Feedback";
+import { QuoteIcon, SearchIcon } from "@/components/Icons";
 import { api, QAResponse } from "@/lib/api";
 import { useAppContext } from "@/lib/context";
+import { SAMPLE_DOC_ID } from "@/lib/sampleFixture";
+
+const SAMPLE_QUESTIONS = [
+  "What did the court order Zenith Electronics to pay?",
+  "What is the limitation period under Section 69 Consumer Protection Act?",
+  "What was the serial number of the refrigerator compressor motor?",
+];
 
 export default function QAPage() {
   const { language, activeDocId, setActiveDocId, documents } = useAppContext();
-  const [selectedDoc, setSelectedDoc] = useState<string>(activeDocId || "");
+  const [selectedDoc, setSelectedDoc] = useState<string>(activeDocId || SAMPLE_DOC_ID);
   const [question, setQuestion] = useState("");
   const [includeExternal, setIncludeExternal] = useState(true);
   const [showEnglishOriginal, setShowEnglishOriginal] = useState(false);
+  const [evidenceTab, setEvidenceTab] = useState<"doc" | "ext" | "uncertain">("doc");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<QAResponse | null>(null);
 
   useEffect(() => {
-    if (activeDocId && !selectedDoc) setSelectedDoc(activeDocId);
-  }, [activeDocId, selectedDoc]);
+    if (activeDocId) setSelectedDoc(activeDocId);
+  }, [activeDocId]);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
@@ -52,157 +62,293 @@ export default function QAPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-slate-900">
+      <div className="border-b border-[var(--border-subtle)] pb-5">
+        <h1 className="font-editorial text-3xl font-medium text-[var(--ink-primary)]">
           Document-Grounded Multilingual Q&amp;A
         </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Ask in your selected language ({language.toUpperCase()}). Every factual claim is verified
-          against retrieved paragraphs. If evidence is missing, the system tells you honestly.
+        <p className="mt-1 text-sm text-[var(--ink-secondary)]">
+          Output Language: <strong className="font-mono">{language.toUpperCase()}</strong>. Claims
+          without supporting retrieved passages are stripped automatically; missing evidence triggers
+          an explicit refusal rather than guesswork.
         </p>
       </div>
 
-      <form
-        onSubmit={handleSubmit}
-        className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-4"
-      >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label htmlFor="qa-doc-select" className="block text-xs font-semibold text-slate-700">
-              Target Document (optional for general statutory questions)
-            </label>
-            <select
-              id="qa-doc-select"
-              value={selectedDoc}
-              onChange={(e) => {
-                setSelectedDoc(e.target.value);
-                if (e.target.value) setActiveDocId(e.target.value);
-              }}
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            >
-              <option value="">No document selected (Question-first mode)</option>
-              {documents
-                .filter((d) => d.status === "ready")
-                .map((d) => (
-                  <option key={d.document_id} value={d.document_id}>
-                    {d.filename} ({d.page_count}p)
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          <div className="flex items-end">
-            <label className="flex items-center gap-2 text-sm text-slate-700">
-              <input
-                type="checkbox"
-                checked={includeExternal}
-                onChange={(e) => setIncludeExternal(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300"
-              />
-              Cross-reference verified India Code / NALSA sources
-            </label>
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="qa-question-input" className="block text-xs font-semibold text-slate-700">
-            Your Question
-          </label>
-          <textarea
-            id="qa-question-input"
-            rows={3}
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="e.g., What did the court order the opposite party to pay? or इस आदेश में क्या निर्णय हुआ?"
-            className="mt-1 w-full rounded-lg border border-slate-300 p-3 text-sm focus:border-indigo-600 focus:outline-none"
-          />
-        </div>
-
-        <button
-          type="submit"
-          disabled={loading}
-          className="rounded-lg bg-indigo-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-800 disabled:opacity-60"
-        >
-          {loading ? "Retrieving & Verifying Citations..." : "Get Grounded Answer"}
-        </button>
-      </form>
-
-      {error && (
-        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-          {error}
-        </div>
-      )}
-
-      {result && (
-        <div className="space-y-4">
-          <section
-            className={`rounded-xl border p-6 shadow-xs ${
-              result.insufficient_evidence
-                ? "border-amber-300 bg-amber-50/70"
-                : "border-slate-200 bg-white"
-            }`}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left 8 Cols: Inquiry Composer & Verified Response */}
+        <div className="space-y-5 lg:col-span-8">
+          <form
+            onSubmit={handleSubmit}
+            className="space-y-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-lg font-bold text-slate-900">Answer</h2>
-              {result.language !== "en" && (
-                <button
-                  type="button"
-                  onClick={() => setShowEnglishOriginal((p) => !p)}
-                  className="text-xs font-semibold text-indigo-700 underline"
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="qa-doc-select" className="block text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                  Target Document
+                </label>
+                <select
+                  id="qa-doc-select"
+                  value={selectedDoc}
+                  onChange={(e) => {
+                    setSelectedDoc(e.target.value);
+                    if (e.target.value && e.target.value !== SAMPLE_DOC_ID) {
+                      setActiveDocId(e.target.value);
+                    }
+                  }}
+                  className="mt-1.5 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
                 >
-                  {showEnglishOriginal ? "Show Translated Answer" : "View Original English Answer"}
-                </button>
-              )}
+                  <option value="">No document (Question-first / Statutory lookup)</option>
+                  <option value={SAMPLE_DOC_ID}>Sample Judgment (Pune Consumer Order)</option>
+                  {documents
+                    .filter((d) => d.status === "ready")
+                    .map((d) => (
+                      <option key={d.document_id} value={d.document_id}>
+                        {d.filename} ({d.page_count}p)
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div className="flex items-end pb-1">
+                <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
+                  <input
+                    type="checkbox"
+                    checked={includeExternal}
+                    onChange={(e) => setIncludeExternal(e.target.checked)}
+                    className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent-navy)]"
+                  />
+                  Cross-reference verified India Code &amp; NALSA statutes
+                </label>
+              </div>
             </div>
 
-            <p className="mt-3 text-base leading-relaxed text-slate-900">
-              {showEnglishOriginal ? result.original_english_answer : result.answer}
-            </p>
-
-            {result.needs_document_upload && (
-              <div className="mt-4">
-                <Link
-                  href="/upload"
-                  className="inline-block rounded-lg bg-indigo-700 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-800"
-                >
-                  Upload Your Legal PDF Now
-                </Link>
+            <div>
+              <label htmlFor="qa-question-input" className="block text-xs font-bold uppercase tracking-wider text-[var(--ink-muted)]">
+                Your Question
+              </label>
+              <textarea
+                id="qa-question-input"
+                rows={3}
+                value={question}
+                onChange={(e) => setQuestion(e.target.value)}
+                placeholder="Ask in English, Hindi, Marathi, or Tamil..."
+                className="mt-1.5 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3 text-sm text-[var(--ink-primary)]"
+              />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {SAMPLE_QUESTIONS.map((sq) => (
+                  <button
+                    key={sq}
+                    type="button"
+                    onClick={() => setQuestion(sq)}
+                    className="rounded-sm border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-[11px] text-[var(--ink-secondary)] hover:border-[var(--border-strong)] hover:text-[var(--ink-primary)]"
+                  >
+                    {sq}
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
 
-            {result.grounding && (
-              <div className="mt-4 flex flex-wrap gap-3 text-xs text-slate-600">
-                <span>Citation completeness: {(result.grounding.citation_completeness * 100).toFixed(0)}%</span>
-                <span>Citation correctness: {(result.grounding.citation_correctness * 100).toFixed(0)}%</span>
-                <span>Citation precision: {(result.grounding.citation_precision * 100).toFixed(0)}%</span>
-                <span>Engine: {result.translation_engine}</span>
+            <button
+              type="submit"
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-md bg-[var(--accent-navy)] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[var(--accent-navy-hover)] disabled:opacity-60"
+            >
+              <SearchIcon className="h-4 w-4" />
+              {loading ? "Retrieving & Verifying Citations..." : "Run Grounded Q&A"}
+            </button>
+          </form>
+
+          {error && <InlineAlert variant="error">{error}</InlineAlert>}
+          {loading && <LoadingSkeleton rows={2} />}
+
+          {!loading && result && (
+            <section
+              className={`rounded-lg border p-6 space-y-4 ${
+                result.insufficient_evidence
+                  ? "border-[#e7cf9e] bg-[var(--status-caution-soft)]/70"
+                  : "border-[var(--border-subtle)] bg-[var(--bg-surface)]"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-3">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`rounded px-2 py-0.5 font-mono text-[11px] font-bold uppercase ${
+                      result.insufficient_evidence
+                        ? "bg-[var(--status-caution-soft)] text-[var(--status-caution)]"
+                        : "bg-[var(--status-verified-soft)] text-[var(--status-verified)]"
+                    }`}
+                  >
+                    {result.insufficient_evidence ? "Insufficient Evidence" : "Citation Grounded"}
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
+                    {result.translation_engine}
+                  </span>
+                </div>
+
+                {result.language !== "en" && (
+                  <button
+                    type="button"
+                    onClick={() => setShowEnglishOriginal((p) => !p)}
+                    className="text-xs font-semibold text-[var(--accent-navy)] underline"
+                  >
+                    {showEnglishOriginal ? "Show Translated Answer" : "View Original English"}
+                  </button>
+                )}
               </div>
-            )}
 
-            {result.possible_next_steps.length > 0 && (
-              <div className="mt-4 border-t border-slate-200 pt-3">
-                <h3 className="text-xs font-bold uppercase text-slate-700">Possible Next Steps</h3>
-                <ul className="mt-1 list-disc pl-5 text-xs text-slate-700">
-                  {result.possible_next_steps.map((step, i) => (
-                    <li key={i}>{step}</li>
-                  ))}
-                </ul>
+              <p className="text-[15px] leading-relaxed text-[var(--ink-primary)]">
+                {showEnglishOriginal ? result.original_english_answer : result.answer}
+              </p>
+
+              {result.needs_document_upload && (
+                <div>
+                  <Link
+                    href="/upload"
+                    className="inline-flex rounded-md bg-[var(--accent-navy)] px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    Upload Your Legal PDF
+                  </Link>
+                </div>
+              )}
+
+              {result.grounding && !result.insufficient_evidence && (
+                <div className="grid grid-cols-3 gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-center">
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
+                      Completeness
+                    </div>
+                    <div className="font-mono text-sm font-semibold text-[var(--ink-primary)]">
+                      {(result.grounding.citation_completeness * 100).toFixed(0)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
+                      Correctness
+                    </div>
+                    <div className="font-mono text-sm font-semibold text-[var(--status-verified)]">
+                      {(result.grounding.citation_correctness * 100).toFixed(0)}%
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
+                      Precision
+                    </div>
+                    <div className="font-mono text-sm font-semibold text-[var(--accent-navy)]">
+                      {(result.grounding.citation_precision * 100).toFixed(0)}%
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Evidence Breakdown Tabs */}
+              <div className="border-t border-[var(--border-subtle)] pt-3">
+                <div className="flex flex-wrap gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setEvidenceTab("doc")}
+                    className={`rounded px-2.5 py-1 font-semibold ${
+                      evidenceTab === "doc"
+                        ? "bg-[var(--accent-navy)] text-white"
+                        : "bg-[var(--bg-muted)] text-[var(--ink-secondary)]"
+                    }`}
+                  >
+                    Document Facts ({result.evidence_breakdown.explicit_document_facts.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEvidenceTab("ext")}
+                    className={`rounded px-2.5 py-1 font-semibold ${
+                      evidenceTab === "ext"
+                        ? "bg-[var(--accent-navy)] text-white"
+                        : "bg-[var(--bg-muted)] text-[var(--ink-secondary)]"
+                    }`}
+                  >
+                    Verified Statutes ({result.evidence_breakdown.verified_external_sources.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEvidenceTab("uncertain")}
+                    className={`rounded px-2.5 py-1 font-semibold ${
+                      evidenceTab === "uncertain"
+                        ? "bg-[var(--accent-navy)] text-white"
+                        : "bg-[var(--bg-muted)] text-[var(--ink-secondary)]"
+                    }`}
+                  >
+                    Gaps / Unverified ({result.evidence_breakdown.cannot_be_determined.length})
+                  </button>
+                </div>
+
+                <div className="mt-2.5 text-xs text-[var(--ink-secondary)]">
+                  {evidenceTab === "doc" && (
+                    <ul className="list-disc space-y-1 pl-4">
+                      {result.evidence_breakdown.explicit_document_facts.length === 0 ? (
+                        <li>No explicit document passages cited for this query.</li>
+                      ) : (
+                        result.evidence_breakdown.explicit_document_facts.map((t, i) => (
+                          <li key={i}>{t}</li>
+                        ))
+                      )}
+                    </ul>
+                  )}
+                  {evidenceTab === "ext" && (
+                    <ul className="list-disc space-y-1 pl-4">
+                      {result.evidence_breakdown.verified_external_sources.length === 0 ? (
+                        <li>No external India Code or NALSA provision required.</li>
+                      ) : (
+                        result.evidence_breakdown.verified_external_sources.map((t, i) => (
+                          <li key={i}>{t}</li>
+                        ))
+                      )}
+                    </ul>
+                  )}
+                  {evidenceTab === "uncertain" && (
+                    <ul className="list-disc space-y-1 pl-4">
+                      {result.evidence_breakdown.cannot_be_determined.length === 0 ? (
+                        <li>No unsupported claims were detected or removed.</li>
+                      ) : (
+                        result.evidence_breakdown.cannot_be_determined.map((t, i) => (
+                          <li key={i}>{t}</li>
+                        ))
+                      )}
+                    </ul>
+                  )}
+                </div>
               </div>
-            )}
-          </section>
-
-          {result.citations.length > 0 && (
-            <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-xs space-y-3">
-              <h2 className="text-lg font-bold text-slate-900">
-                Supporting Source Paragraphs ({result.citations.length})
-              </h2>
-              {result.citations.map((cit) => (
-                <CitationCard key={cit.citation_id} citation={cit} documentId={result.document_id} />
-              ))}
             </section>
           )}
         </div>
-      )}
+
+        {/* Right 4 Cols: Dedicated Supporting Evidence Rail */}
+        <aside className="lg:col-span-4">
+          <div className="sticky top-20 space-y-3 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-4">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5">
+              <h2 className="font-editorial text-lg font-medium text-[var(--ink-primary)]">
+                Supporting Citations
+              </h2>
+              <span className="font-mono text-xs text-[var(--ink-muted)]">
+                {result?.citations.length || 0}
+              </span>
+            </div>
+
+            {!result || result.citations.length === 0 ? (
+              <EmptyState
+                icon={<QuoteIcon className="h-4 w-4" />}
+                title="Evidence Rail"
+                description="Ask a question on the left to inspect verbatim source paragraphs and official statutory links here."
+              />
+            ) : (
+              <div className="space-y-2.5">
+                {result.citations.map((cit) => (
+                  <CitationCard
+                    key={cit.citation_id}
+                    citation={cit}
+                    documentId={result.document_id}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
     </div>
   );
 }
