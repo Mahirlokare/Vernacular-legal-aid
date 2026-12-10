@@ -1,0 +1,31 @@
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Node / Next.js
+node_modules/
+frontend/.next/
+frontend/out/
+npm-debug.log*
+
+# Runtime user data, local DBs, vector indexes, and logs
+data/storage/
+*.db
+*.sqlite
+*.sqlite3
+wandb/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db

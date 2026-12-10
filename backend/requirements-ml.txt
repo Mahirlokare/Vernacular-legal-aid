@@ -1,0 +1,10 @@
+# Optional heavy neural ML & scientific evaluation dependencies.
+# Install these when running full local IndicTrans2, multilingual-e5-base, BERTScore, or W&B sync:
+# pip install -r backend/requirements-ml.txt
+torch>=2.3.0
+transformers>=4.44.0
+sentence-transformers>=3.0.0
+rouge-score>=0.1.2
+bert-score>=0.3.13
+sacrebleu>=2.4.3
+wandb>=0.18.0
