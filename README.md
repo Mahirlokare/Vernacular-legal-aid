@@ -26,6 +26,7 @@ vernacular-legal-aid/
 ├── backend/              # FastAPI API, ingestion, chunking, retrieval, AI core, tools, pytest suite
 ├── frontend/             # Next.js 15 + TypeScript + Tailwind citizen-facing web UI (8 screens)
 ├── data/                 # Verified external legal JSONs, sample PDFs, manifest.csv, dev/test annotations
+├── supabase/             # Supabase Postgres+pgvector migrations, seed.sql, and Deno Edge Functions
 ├── evaluation/           # Held-out scientific evaluation (ROUGE, citation precision, retrieval MRR, chrF, W&B)
 ├── scripts/              # Sample PDF generator, lawful downloader, Qdrant indexers
 └── docs/                 # Architecture, API spec, dataset/annotation guides, privacy, deployment, final report
@@ -93,7 +94,8 @@ backend\.venv\Scripts\python.exe evaluation\run_evaluation.py
 - [Dataset Plan & Verified Sources](docs/dataset_plan.md)
 - [Annotation Guide & Leakage Prevention](docs/annotation_guide.md)
 - [Privacy, Security & Safeguards](docs/privacy_and_safeguards.md)
-- [Deployment Guide](docs/deployment_guide.md)
+- **Deployment Guide (Local + Supabase Cloud)** — [deployment_guide.md](docs/deployment_guide.md)
+  - Live Supabase Project: `https://pncwerdrufjypcypwhft.supabase.co` (Postgres + `pgvector` + RLS + Storage + 3 Edge Functions)
 - [Final Project Report](docs/final_project_report.md)
 - [Demo Workflow](docs/demo_workflow.md) & [Presentation Slides](docs/presentation_slides.md)
 - [10-Week Team Schedule](docs/development_schedule.md)

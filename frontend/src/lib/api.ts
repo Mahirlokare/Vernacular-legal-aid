@@ -1,3 +1,5 @@
+import { isSupabaseConfigured, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./supabase";
+
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
@@ -238,18 +240,46 @@ export const api = {
     }),
   listReminders: (docId?: string) =>
     apiFetch<ReminderItem[]>(`/api/v1/deadlines/reminders${docId ? `?document_id=${encodeURIComponent(docId)}` : ""}`),
-  checkLegalAid: (payload: {
+  checkLegalAid: async (payload: {
     state_or_ut: string;
     court_forum: string;
     eligibility_category: string;
     annual_income_inr?: number | null;
     special_status?: string | null;
     language: string;
-  }) =>
-    apiFetch<LegalAidResult>("/api/v1/legal-aid/check", {
+  }) => {
+    try {
+      return await apiFetch<LegalAidResult>("/api/v1/legal-aid/check", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    } catch (localErr) {
+      if (!isSupabaseConfigured) throw localErr;
+      const resp = await fetch(`${SUPABASE_URL}/functions/v1/legal-aid-check`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_PUBLISHABLE_KEY,
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) throw localErr;
+      return resp.json() as Promise<LegalAidResult>;
+    }
+  },
+  searchExternalStatutes: async (query: string) => {
+    if (!isSupabaseConfigured) return { query, results: [] };
+    const resp = await fetch(`${SUPABASE_URL}/functions/v1/external-sources-search`, {
       method: "POST",
-      body: JSON.stringify(payload),
-    }),
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_PUBLISHABLE_KEY,
+      },
+      body: JSON.stringify({ query }),
+    });
+    if (!resp.ok) throw new Error("Failed to search verified statutory provisions.");
+    return resp.json() as Promise<{ query: string; results: Array<Record<string, string>> }>;
+  },
   extractComplaintFacts: (docId: string) =>
     apiFetch<{ document_id: string; suggested_fields: Record<string, string>; missing_required_fields: string[]; note: string }>(
       "/api/v1/complaints/extract-facts",

@@ -69,7 +69,24 @@ TRANSLATION_PROVIDER=indictrans2
 
 ---
 
-## 3. Cloud Deployment Options & Realistic Limits
+## 3. Supabase Cloud Deployment (Live Project: `pncwerdrufjypcypwhft`)
+
+The Postgres + `pgvector` database, Row-Level Security (RLS), private PDF Storage bucket, and Deno Edge Functions are deployed to **Supabase** (`ap-south-1`, Mumbai):
+
+- **Supabase API URL:** `https://pncwerdrufjypcypwhft.supabase.co`
+- **Dashboard:** `https://supabase.com/dashboard/project/pncwerdrufjypcypwhft`
+- **Tables (RLS Enabled):** `public.documents`, `public.document_chunks` (`vector(768)` + `tsvector`), `public.external_legal_sources` (7 seeded India Code provisions), `public.nalsa_rules`, `public.reminders`, `public.complaint_drafts`
+- **Private Storage Bucket:** `legal-documents` (PDF only, 15 MB limit, owner-scoped RLS)
+- **Live Edge Functions:**
+  - `https://pncwerdrufjypcypwhft.supabase.co/functions/v1/legal-aid-check`
+  - `https://pncwerdrufjypcypwhft.supabase.co/functions/v1/external-sources-search`
+  - `https://pncwerdrufjypcypwhft.supabase.co/functions/v1/complaint-draft` (JWT-protected)
+
+To enable backend cloud sync from FastAPI, copy `.env.example` to `.env`, set `STORAGE_BACKEND=supabase`, `SUPABASE_URL=https://pncwerdrufjypcypwhft.supabase.co`, and add your `SUPABASE_SERVICE_ROLE_KEY` from the Supabase Dashboard (never put `service_role` in `frontend/`).
+
+---
+
+## 4. Cloud Deployment Options & Realistic Limits
 
 > **Important:** Do not assume a free-tier serverless platform (512 MB–1 GB RAM) can run PyTorch, IndicTrans2, BGE-M3, and heavy OCR pipelines in one container.
 

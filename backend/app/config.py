@@ -54,6 +54,13 @@ class Settings(BaseSettings):
 
     tesseract_cmd: str = ""
 
+    # Supabase Cloud integration (optional for backend when STORAGE_BACKEND=supabase)
+    storage_backend: str = "sqlite"  # "sqlite" | "supabase"
+    supabase_url: str = ""
+    supabase_publishable_key: str = ""
+    supabase_service_role_key: str = ""
+    supabase_storage_bucket: str = "legal-documents"
+
     wandb_mode: str = "offline"
     wandb_project: str = "vernacular-legal-aid"
 
