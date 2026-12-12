@@ -62,13 +62,17 @@ def test_translation_preserves_legal_entities_and_original_text() -> None:
     sample = "Under Section 35 of Consumer Protection Act, 2019, Opposite Party is directed to pay Rs. 42,500/- before 15 December 2026."
     res_hi = translate_text(sample, target_lang="hi", source_lang="en")
 
+    # Strict no-hybrid-glossary rule: when offline without LLM/neural translator, preserve clean English with honest notice
     assert res_hi.original_text == sample
-    assert "Section 35" in res_hi.translated_text
-    assert "Rs. 42,500/-" in res_hi.translated_text
-    assert "15 December 2026" in res_hi.translated_text
-    assert "विपक्षी पक्ष" in res_hi.translated_text
+    assert res_hi.translated_text == sample
+    assert res_hi.is_fallback is True
+    assert res_hi.translation_engine == "translation_unavailable_english_preserved"
+    assert res_hi.warning is not None
+    assert any("Section 35" in t for t in res_hi.preserved_terms)
+    assert "Rs. 42,500/-" in res_hi.preserved_terms
+    assert "15 December 2026" in res_hi.preserved_terms
 
-    # Indic to English query translation
+    # Indic to English query normalization
     q_hi = "किराये की सुरक्षा जमा राशि Rs. 90,000/- कब वापस होगी?"
     res_en = translate_text(q_hi, target_lang="en")
     assert res_en.source_language == "hi"

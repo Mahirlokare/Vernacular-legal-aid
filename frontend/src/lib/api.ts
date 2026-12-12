@@ -81,6 +81,10 @@ export interface GroundingReport {
   verified_answer: string;
   is_grounded: boolean;
   insufficient_evidence: boolean;
+  answer_status?: "complete" | "partial" | "explicit_absence" | "insufficient_evidence" | "degraded_translation" | string;
+  question_coverage?: number;
+  missing_question_aspects?: string[];
+  metrics_reliable?: boolean;
   requires_external_legal_info: boolean;
   external_legal_note?: string | null;
   removed_claims: string[];
@@ -121,6 +125,7 @@ export interface ExtractedDateItem {
   page_number: number;
   paragraph_id: string;
   reason: string;
+  trigger_event?: string | null;
   requires_external_verification: boolean;
   external_rule_reference?: string | null;
 }
@@ -150,6 +155,32 @@ export interface LegalAidResult {
   disclaimer: string;
 }
 
+export interface OppositePartyEntry {
+  name: string;
+  role: string;
+  address: string;
+  responsibility?: string;
+}
+
+export interface FieldProvenance {
+  field: string;
+  value: string;
+  page_number: number;
+  paragraph_id: string;
+  confidence: number;
+  verified: boolean;
+}
+
+export interface ExtractedComplaintFacts {
+  document_id: string;
+  suggested_fields: Record<string, string>;
+  missing_required_fields: string[];
+  opposite_parties?: OppositePartyEntry[];
+  field_provenance?: Record<string, FieldProvenance>;
+  financial_breakdown?: Record<string, string>;
+  note: string;
+}
+
 export interface ComplaintDraft {
   draft_id: string;
   owner_id: string;
@@ -158,6 +189,7 @@ export interface ComplaintDraft {
   title: string;
   draft_text: string;
   confirmed_fields: Record<string, string>;
+  opposite_parties?: OppositePartyEntry[];
   missing_fields: string[];
   unverified_assumptions: string[];
   is_preliminary: boolean;
@@ -168,12 +200,42 @@ export interface ComplaintDraft {
   updated_at: string;
 }
 
+const LOCAL_DRAFTS_KEY = "nyayasetu_saved_drafts_v1";
+
+function loadLocalDrafts(): ComplaintDraft[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(LOCAL_DRAFTS_KEY);
+    return raw ? (JSON.parse(raw) as ComplaintDraft[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalDraft(draft: ComplaintDraft): void {
+  if (typeof window === "undefined") return;
+  try {
+    const list = loadLocalDrafts().filter((d) => d.draft_id !== draft.draft_id);
+    list.unshift(draft);
+    window.localStorage.setItem(LOCAL_DRAFTS_KEY, JSON.stringify(list.slice(0, 20)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export async function ensureSessionToken(): Promise<string> {
   if (typeof window !== "undefined") {
     const existing = window.localStorage.getItem(TOKEN_STORAGE_KEY);
     if (existing) return existing;
   }
-  const resp = await fetch(`${API_BASE}/api/v1/auth/session`, { method: "POST" });
+  let resp: Response;
+  try {
+    resp = await fetch(`${API_BASE}/api/v1/auth/session`, { method: "POST" });
+  } catch {
+    throw new Error(
+      `Unable to reach the document processing service (${API_BASE}). Please verify the backend server is running and try again.`
+    );
+  }
   if (!resp.ok) {
     throw new Error("Could not initialize a private session with the backend API.");
   }
@@ -192,12 +254,25 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set("Content-Type", "application/json");
   }
 
-  let resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  let resp: Response;
+  try {
+    resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  } catch {
+    throw new Error(
+      `Unable to reach the document processing service (${API_BASE}). Please verify the backend server is running and try again.`
+    );
+  }
   if (resp.status === 401 && typeof window !== "undefined") {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
     const freshToken = await ensureSessionToken();
     headers.set("X-Session-Token", freshToken);
-    resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+    try {
+      resp = await fetch(`${API_BASE}${path}`, { ...init, headers });
+    } catch {
+      throw new Error(
+        `Unable to reach the document processing service (${API_BASE}). Please verify the backend server is running and try again.`
+      );
+    }
   }
 
   if (!resp.ok) {
@@ -435,35 +510,94 @@ export const api = {
     if (!resp.ok) throw new Error("Failed to search verified statutory provisions.");
     return resp.json() as Promise<{ query: string; results: Array<Record<string, string>> }>;
   },
-  extractComplaintFacts: async (docId: string) => {
+  extractComplaintFacts: async (docId: string): Promise<ExtractedComplaintFacts> => {
     if (docId === SAMPLE_DOC_ID) {
       return {
         document_id: SAMPLE_DOC_ID,
         suggested_fields: SAMPLE_COMPLAINT_FACTS,
         missing_required_fields: ["grievance_summary", "requested_remedy"],
+        opposite_parties: [
+          {
+            name: SAMPLE_COMPLAINT_FACTS.opposite_party_name || "Zenith Electronics Pvt. Ltd.",
+            role: "Opposite Party",
+            address: SAMPLE_COMPLAINT_FACTS.opposite_party_address || "",
+          },
+        ],
+        field_provenance: {
+          complainant_name: {
+            field: "complainant_name",
+            value: SAMPLE_COMPLAINT_FACTS.complainant_name,
+            page_number: 1,
+            paragraph_id: "p_1_002",
+            confidence: 0.92,
+            verified: false,
+          },
+          amount_paid_inr: {
+            field: "amount_paid_inr",
+            value: SAMPLE_COMPLAINT_FACTS.amount_paid_inr,
+            page_number: 1,
+            paragraph_id: "p_1_004",
+            confidence: 0.92,
+            verified: false,
+          },
+        },
+        financial_breakdown: {
+          product_price_inr: "42,500",
+          refund_ordered_inr: "42,500",
+          compensation_awarded_inr: "10,000",
+          litigation_expenses_awarded_inr: "5,000",
+        },
         note: "Candidate facts extracted from Sample Consumer Judgment fixture. Review and confirm before generating a draft.",
       };
     }
-    return apiFetch<{ document_id: string; suggested_fields: Record<string, string>; missing_required_fields: string[]; note: string }>(
-      "/api/v1/complaints/extract-facts",
-      { method: "POST", body: JSON.stringify({ document_id: docId }) }
-    );
+    try {
+      return await apiFetch<ExtractedComplaintFacts>("/api/v1/complaints/extract-facts", {
+        method: "POST",
+        body: JSON.stringify({ document_id: docId }),
+      });
+    } catch {
+      throw new Error(
+        "Unable to retrieve suggested facts from this document. Please try again. If the problem continues, check the document processing service."
+      );
+    }
+  },
+  listComplaintDrafts: async (): Promise<ComplaintDraft[]> => {
+    const localList = loadLocalDrafts();
+    try {
+      const serverList = await apiFetch<ComplaintDraft[]>("/api/v1/complaints");
+      const seen = new Set(serverList.map((d) => d.draft_id));
+      return [...serverList, ...localList.filter((d) => !seen.has(d.draft_id))];
+    } catch {
+      return localList;
+    }
+  },
+  getComplaintDraft: async (draftId: string): Promise<ComplaintDraft> => {
+    if (draftId.startsWith("local_")) {
+      const found = loadLocalDrafts().find((d) => d.draft_id === draftId);
+      if (!found) throw new Error("Saved local draft not found.");
+      return found;
+    }
+    return apiFetch<ComplaintDraft>(`/api/v1/complaints/${draftId}`);
   },
   generateComplaintDraft: async (payload: {
     template_id?: string;
     document_id?: string | null;
     confirmed_by_user: boolean;
     confirmed_fields: Record<string, string>;
+    opposite_parties?: OppositePartyEntry[];
   }) => {
     try {
-      return await apiFetch<ComplaintDraft>("/api/v1/complaints/generate", {
+      const created = await apiFetch<ComplaintDraft>("/api/v1/complaints/generate", {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      saveLocalDraft(created);
+      return created;
     } catch (err) {
       // Verified client-side preliminary Section 35 fallback when local FastAPI is not running
       if (!payload.confirmed_by_user) throw err;
       const f = payload.confirmed_fields;
+      const ops = (payload.opposite_parties || []).filter((op) => op.name.trim());
       const required = [
         "commission_level",
         "district_or_state_name",
@@ -480,6 +614,13 @@ export const api = {
       ];
       const missing = required.filter((k) => !String(f[k] || "").trim());
       const val = (k: string, label: string) => (String(f[k] || "").trim() ? f[k].trim() : `[MISSING: ${label}]`);
+      const oppLines =
+        ops.length >= 2
+          ? ops.map(
+              (op, idx) =>
+                `Opposite Party No. ${idx + 1}: ${op.name.trim()}${op.role ? ` (${op.role.trim()})` : ""} — Address: ${op.address.trim() || "[MISSING: Address]"}`
+            )
+          : [`Opposite Party: ${val("opposite_party_name", "Opposite Party Name")} (${val("opposite_party_address", "Address")})`];
       const draftText = [
         "PRELIMINARY DRAFT — FOR INFORMATIONAL USE ONLY. NOT LEGALLY REVIEWED OR FILED.",
         "",
@@ -487,7 +628,7 @@ export const api = {
         `Consumer Complaint No. ______ of 20___`,
         "",
         `Complainant: ${val("complainant_name", "Complainant Name")} (${val("complainant_address", "Address")})`,
-        `Opposite Party: ${val("opposite_party_name", "Opposite Party Name")} (${val("opposite_party_address", "Address")})`,
+        ...oppLines,
         "",
         `1. Product/Service: ${val("product_or_service", "Product/Service")} purchased on ${val("purchase_date", "Purchase Date")} for Rs. ${val("amount_paid_inr", "Amount")}/-.`,
         `2. Grievance: ${val("grievance_summary", "Defect/Deficiency Summary")}`,
@@ -496,7 +637,7 @@ export const api = {
         "",
         "Review with a qualified advocate or DLSA (NALSA Helpline: 15100) before filing on https://e-jagriti.gov.in.",
       ].join("\n");
-      return {
+      const localDraft: ComplaintDraft = {
         draft_id: `local_${Date.now()}`,
         owner_id: "browser_session",
         template_id: payload.template_id || "consumer_dispute_cpa2019_s35",
@@ -504,6 +645,7 @@ export const api = {
         title: "Consumer Complaint Draft (Section 35, Consumer Protection Act, 2019)",
         draft_text: draftText,
         confirmed_fields: f,
+        opposite_parties: ops,
         missing_fields: missing,
         unverified_assumptions: [],
         is_preliminary: true,
@@ -519,14 +661,31 @@ export const api = {
           "6. Annexures (Invoices, Chats, Notices)",
         ],
         updated_at: new Date().toISOString(),
-      } as ComplaintDraft;
+      };
+      saveLocalDraft(localDraft);
+      return localDraft;
     }
   },
-  updateComplaintDraft: (draftId: string, draftText: string) =>
-    apiFetch<ComplaintDraft>(`/api/v1/complaints/${draftId}`, {
+  updateComplaintDraft: async (draftId: string, draftText: string, confirmedFields?: Record<string, string>) => {
+    if (draftId.startsWith("local_")) {
+      const existing = loadLocalDrafts().find((d) => d.draft_id === draftId);
+      if (!existing) throw new Error("Local draft not found.");
+      const updated: ComplaintDraft = {
+        ...existing,
+        draft_text: draftText,
+        confirmed_fields: confirmedFields ?? existing.confirmed_fields,
+        updated_at: new Date().toISOString(),
+      };
+      saveLocalDraft(updated);
+      return updated;
+    }
+    const updated = await apiFetch<ComplaintDraft>(`/api/v1/complaints/${draftId}`, {
       method: "PUT",
-      body: JSON.stringify({ draft_text: draftText }),
-    }),
+      body: JSON.stringify({ draft_text: draftText, confirmed_fields: confirmedFields }),
+    });
+    saveLocalDraft(updated);
+    return updated;
+  },
   downloadBlob: async (path: string, filename: string) => {
     const token = await ensureSessionToken();
     const resp = await fetch(`${API_BASE}${path}`, {

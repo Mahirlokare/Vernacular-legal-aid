@@ -125,7 +125,8 @@ def test_complaint_draft_requires_confirmation_flags_missing_and_exports() -> No
     )
     extracted = extract_candidate_complaint_facts(judgment)
     assert extracted.suggested_fields["amount_paid_inr"] == "42,500"
-    assert "grievance_summary" in extracted.missing_required_fields
+    assert "complainant_address" in extracted.missing_required_fields
+    assert "amount_paid_inr" in extracted.field_provenance
 
     # Must reject unconfirmed draft generation
     with pytest.raises(ValueError, match="User confirmation is required"):

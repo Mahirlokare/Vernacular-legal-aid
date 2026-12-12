@@ -29,35 +29,78 @@ _STANDALONE_PAGE_NUM_RE = re.compile(
 )
 
 _INLINE_HEADING_PREFIX_RE = re.compile(
-    r"^((?:brief\s+)?facts(?:\s+of\s+the\s+case)?|background(?:\s+and\s+facts)?|"
+    r"^((?:brief\s+)?facts(?:\s+of\s+the\s+case)?|background(?:\s+and\s+facts)?|case\s+background|"
     r"(?:legal\s+)?issues?(?:\s+(?:framed|for\s+(?:consideration|determination)))?|"
-    r"reliefs?\s+claimed|reliefs?\s+sought|relief\s+prayed|prayer|"
+    r"reliefs?(?:\s+originally)?\s+claimed|reliefs?\s+sought|relief\s+prayed|prayer|"
     r"arguments?|submissions?|contentions?|response\s+of\s+(?:opposite\s+part(?:y|ies)|respondents?)|"
+    r"evidence(?:\s+considered|\s+on\s+record|\s+produced)?|documentary\s+evidence|exhibits?(?:\s+considered)?|"
+    r"(?:court\s+|commission(?:'s)?\s+)?findings?(?:\s+and\s+observations?)?|"
     r"relevant\s+laws?(?:\s+and\s+sections?)?|statutory\s+provisions?|applicable\s+law|"
-    r"(?:court\s+)?reasoning|analysis|findings?|discussion|evidence\s+considered|"
+    r"(?:court\s+)?reasoning|analysis|discussion|"
     r"final\s+order|operative\s+(?:order|part)|order(?:\s+and\s+judgment)?|decision|conclusion|directions?|"
-    r"important\s+dates?(?:\s+and\s+compliance)?|deadlines?|compliance\s+schedule)"
+    r"important\s+dates?(?:\s+and\s+compliance)?|deadlines?|compliance\s+(?:period|timeline|schedule))"
     r"\s*[:\-]\s+(.+)$",
     re.IGNORECASE | re.DOTALL,
 )
 
 _KNOWN_HEADING_LINE_RE = re.compile(
-    r"^(?:(?:brief\s+)?facts(?:\s+of\s+the\s+case)?|background(?:\s+and\s+facts)?|"
+    r"^(?:(?:brief\s+)?facts(?:\s+of\s+the\s+case)?|background(?:\s+and\s+facts)?|case\s+background|"
     r"(?:legal\s+)?issues?(?:\s+(?:framed|for\s+(?:consideration|determination)))?|"
-    r"reliefs?\s+claimed|reliefs?\s+sought|relief\s+prayed|prayer|"
+    r"reliefs?(?:\s+originally)?\s+claimed|reliefs?\s+sought|relief\s+prayed|prayer|"
     r"arguments?|submissions?|contentions?|written\s+version|reply\s+of\s+opposite\s+party|"
+    r"evidence(?:\s+considered|\s+on\s+record|\s+produced)?|documentary\s+evidence|exhibits?(?:\s+considered)?|"
+    r"(?:court\s+|commission(?:'s)?\s+)?findings?(?:\s+and\s+observations?)?|"
     r"relevant\s+laws?(?:\s+and\s+sections?)?|statutory\s+provisions?|applicable\s+law|"
-    r"(?:court\s+)?reasoning|analysis|findings?|discussion|evidence\s+considered|"
+    r"(?:court\s+)?reasoning|analysis|discussion|"
     r"final\s+order|operative\s+(?:order|part)|order(?:\s+and\s+judgment)?|decision|conclusion|directions?|"
-    r"important\s+dates?(?:\s+and\s+compliance)?|deadlines?|compliance\s+schedule|"
+    r"important\s+dates?(?:\s+and\s+compliance)?|deadlines?|compliance\s+(?:period|timeline|schedule)|"
     r"between|versus|vs\.?|parties|memo\s+of\s+parties|before\s+the\s+.+)$",
     re.IGNORECASE,
 )
 
+_CORRUPT_COMMA_RUPEE_RE = re.compile(
+    r"(?<![A-Za-z0-9/\\-])(?:I|\uf052|\u20b9)\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?)(?![A-Za-z0-9])"
+)
+_CORRUPT_PLAIN_RUPEE_RE = re.compile(
+    r"(?<![A-Za-z0-9/\\-])(?:I|\uf052)(\d{2,5}(?:\.\d{1,2})?)"
+    r"(?=\s*(?:/-|only\b|towards\b|as\b|for\b|per\b|paid\b|refund\b|reimburse\b|charges?\b|compensation\b|costs?\b|expenses?\b|receipt\b|invoice\b|\)|\.|,|;|$))"
+)
+_FINANCIAL_CONTEXT_RE = re.compile(
+    r"\b(?:paid|refund|reimburse|pay|charge|charges|price|cost|costs|compensation|"
+    r"expense|expenses|receipt|invoice|total|amount|rupee|rupees|award|sum|deposit|rent|fine|fee|installation|towards)\b",
+    re.IGNORECASE,
+)
+_PRECEDING_NON_CURRENCY_LABEL_RE = re.compile(
+    r"\b(?:Form|Section|Sec\.|Article|Art\.|Rule|Exhibit|Ex\.|Schedule|Annexure|Part|Item|Code|Model|Ticket|Order|Complaint|No\.?)\s*$",
+    re.IGNORECASE,
+)
+
+
+def normalize_currency_glyphs(text: str) -> str:
+    """Repair Rupee font-CMap corruption (e.g., I18,750 / I650 -> ₹18,750 / ₹650) without altering normal words."""
+    if not text:
+        return text
+
+    # Rule 1: Comma-grouped currency numbers prefixed by Latin 'I' or private-use glyph (never touches 'In', 'Section I', 'I-1')
+    normalized = _CORRUPT_COMMA_RUPEE_RE.sub(lambda m: f"₹{m.group(1)}", text)
+
+    # Rule 2: Uncomma'd 2-5 digit amounts like I650 only when line has strong financial context and no non-currency label
+    if _FINANCIAL_CONTEXT_RE.search(normalized):
+        def _repl_plain(match: re.Match[str]) -> str:
+            prefix = normalized[max(0, match.start() - 24) : match.start()]
+            if _PRECEDING_NON_CURRENCY_LABEL_RE.search(prefix):
+                return match.group(0)
+            return f"₹{match.group(1)}"
+
+        normalized = _CORRUPT_PLAIN_RUPEE_RE.sub(_repl_plain, normalized)
+
+    return normalized
+
 
 def _clean_block_text(raw_text: str) -> str:
     lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw_text.splitlines()]
-    return " ".join(ln for ln in lines if ln).strip()
+    joined = " ".join(ln for ln in lines if ln).strip()
+    return normalize_currency_glyphs(joined)
 
 
 def _is_standalone_heading_line(line: str) -> bool:
@@ -73,7 +116,8 @@ def _is_standalone_heading_line(line: str) -> bool:
         for w in (
             "fact", "issue", "relief", "prayer", "order", "judgment", "decision",
             "reason", "argument", "submission", "law", "section", "date", "deadline",
-            "part", "conclusion", "evidence", "hearing", "notice", "demand",
+            "part", "conclusion", "evidence", "finding", "background", "compliance",
+            "hearing", "notice", "demand",
         )
     ):
         return True
@@ -82,7 +126,11 @@ def _is_standalone_heading_line(line: str) -> bool:
 
 def _split_block_preserving_headings(raw_text: str) -> List[str]:
     """Split a PDF block at every standalone or inline legal heading line."""
-    raw_lines = [re.sub(r"\s+", " ", ln).strip() for ln in raw_text.splitlines() if ln.strip()]
+    raw_lines = [
+        normalize_currency_glyphs(re.sub(r"\s+", " ", ln).strip())
+        for ln in raw_text.splitlines()
+        if ln.strip()
+    ]
     if not raw_lines:
         return []
 
@@ -91,7 +139,7 @@ def _split_block_preserving_headings(raw_text: str) -> List[str]:
 
     def _flush_body() -> None:
         if body_buf:
-            joined = " ".join(body_buf).strip()
+            joined = normalize_currency_glyphs(" ".join(body_buf).strip())
             if joined:
                 segments.extend(_split_inline_heading(joined))
             body_buf.clear()
@@ -111,7 +159,7 @@ def _split_block_preserving_headings(raw_text: str) -> List[str]:
             body_buf.append(line)
 
     _flush_body()
-    return [s for s in segments if s]
+    return [normalize_currency_glyphs(s) for s in segments if s]
 
 
 def _split_inline_heading(text: str) -> List[str]:

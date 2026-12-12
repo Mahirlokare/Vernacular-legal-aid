@@ -127,6 +127,17 @@ def chunk_parsed_document(
         parent_section = sec_heading or sec_type.value.replace("_", " ").title()
 
         idx = 0
+        # Preserve multi-direction numbered final-order lists intact in one parent chunk whenever practical
+        effective_max_chars = (
+            max(max_chunk_chars * 3, 3600)
+            if sec_type == LegalSectionType.FINAL_ORDER
+            else max_chunk_chars
+        )
+        effective_overlap = (
+            max(overlap_paragraphs, 2)
+            if sec_type == LegalSectionType.FINAL_ORDER
+            else overlap_paragraphs
+        )
         while idx < len(group):
             window: List[ExtractedParagraph] = []
             char_len = 0
@@ -134,7 +145,7 @@ def chunk_parsed_document(
             while idx < len(group):
                 candidate = group[idx]
                 candidate_len = len(candidate.original_text)
-                if window and (char_len + candidate_len + 1 > max_chunk_chars):
+                if window and (char_len + candidate_len + 1 > effective_max_chars):
                     break
                 window.append(candidate)
                 char_len += candidate_len + 1
@@ -186,7 +197,7 @@ def chunk_parsed_document(
                 chunk_counter += 1
 
             # Controlled paragraph overlap only if more paragraphs remain in this section
-            if idx < len(group) and overlap_paragraphs > 0 and len(window) > overlap_paragraphs:
-                idx -= overlap_paragraphs
+            if idx < len(group) and effective_overlap > 0 and len(window) > effective_overlap:
+                idx -= effective_overlap
 
     return chunks

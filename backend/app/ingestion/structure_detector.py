@@ -29,7 +29,7 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
     (
         LegalSectionType.FACTS,
         re.compile(
-            rf"^{_OPT_NUM}(?:(?:brief\s+)?facts(?:\s+of\s+the\s+case)?|background(?:\s+and\s+facts)?|"
+            rf"^{_OPT_NUM}(?:(?:brief\s+)?facts(?:\s+of\s+the\s+case)?|background(?:\s+and\s+facts)?|case\s+background|"
             r"factual\s+(?:matrix|background)|particulars\s+of\s+(?:the\s+)?dispute|"
             r"case\s+of\s+the\s+(?:complainant|petitioner|appellant|plaintiff))\b[:\-]?",
             re.IGNORECASE,
@@ -48,7 +48,7 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
     (
         LegalSectionType.RELIEF_CLAIMED,
         re.compile(
-            rf"^{_OPT_NUM}(?:reliefs?\s+claimed|reliefs?\s+sought|relief\s+prayed|prayers?|"
+            rf"^{_OPT_NUM}(?:reliefs?(?:\s+originally)?\s+claimed|reliefs?\s+sought|relief\s+prayed|prayers?|"
             r"claim\s+of\s+the\s+(?:complainant|petitioner|plaintiff))\b[:\-]?",
             re.IGNORECASE,
         ),
@@ -57,12 +57,30 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
     (
         LegalSectionType.ARGUMENTS,
         re.compile(
-            rf"^{_OPT_NUM}(?:arguments?|submissions?|contentions?|"
+            rf"^{_OPT_NUM}(?:arguments?(?:\s+of\s+(?:the\s+)?parties)?|submissions?|contentions?|"
             r"(?:case|response|reply|written\s+(?:version|statement)|defence)\s+of\s+"
             r"(?:the\s+)?(?:opposite\s+part(?:y|ies)|respondents?|defendants?))\b[:\-]?",
             re.IGNORECASE,
         ),
         0.93,
+    ),
+    (
+        LegalSectionType.EVIDENCE,
+        re.compile(
+            rf"^{_OPT_NUM}(?:evidence(?:\s+considered|\s+on\s+record|\s+produced)?|"
+            r"documentary\s+evidence|exhibits?(?:\s+considered)?|list\s+of\s+exhibits?)\b[:\-]?",
+            re.IGNORECASE,
+        ),
+        0.94,
+    ),
+    (
+        LegalSectionType.FINDINGS,
+        re.compile(
+            rf"^{_OPT_NUM}(?:(?:court|commission(?:'s)?|tribunal(?:'s)?)\s+findings?|"
+            r"findings?(?:\s+and\s+observations?)?|observations?\s+and\s+findings?)\b[:\-]?",
+            re.IGNORECASE,
+        ),
+        0.94,
     ),
     (
         LegalSectionType.RELEVANT_LAWS,
@@ -77,7 +95,7 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
         LegalSectionType.COURT_REASONING,
         re.compile(
             rf"^{_OPT_NUM}(?:court\s+reasoning|reasons?|reasoning|analysis|discussion|"
-            r"findings?|consideration|evidence\s+considered|evaluation\s+of\s+evidence|observations?)\b[:\-]?",
+            r"evaluation\s+of\s+evidence|consideration(?:\s+and\s+reasoning)?|observations?)\b[:\-]?",
             re.IGNORECASE,
         ),
         0.93,
@@ -86,7 +104,7 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
         LegalSectionType.IMPORTANT_DATES,
         re.compile(
             rf"^{_OPT_NUM}(?:important\s+dates?(?:\s+and\s+compliance)?|deadlines?|"
-            r"compliance\s+schedule|compliance\s+timeline|next\s+date\s+of\s+hearing)\b[:\-]?",
+            r"compliance\s+(?:period|schedule|timeline)|next\s+(?:date\s+of\s+hearing|listing))\b[:\-]?",
             re.IGNORECASE,
         ),
         0.94,
@@ -134,6 +152,12 @@ _CONTENT_HINTS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
         0.65,
     ),
 ]
+
+
+_EXHIBIT_ROW_RE = re.compile(
+    r"^(?:Ex\.?\s*|Exhibit\s+|Annexure\s+)?(?:C|OP|R|P|A)-\d+\b\s*[:\-\s]",
+    re.IGNORECASE,
+)
 
 
 def _is_short_heading(text: str) -> bool:
@@ -186,6 +210,12 @@ def detect_legal_structure(
         assigned_section = current_section
         assigned_heading = current_heading
         assigned_conf = current_conf
+
+        # Guard: exhibit table rows (e.g. "C-1: Purchase invoice ...") belong to EVIDENCE, never COURT_REASONING
+        if not matched_heading and _EXHIBIT_ROW_RE.match(text):
+            assigned_section = LegalSectionType.EVIDENCE
+            assigned_heading = assigned_heading or "Evidence Considered"
+            assigned_conf = 0.88
 
         # Conservative secondary content hints only when document has explicit structure
         if not matched_heading and current_section == LegalSectionType.UNKNOWN:

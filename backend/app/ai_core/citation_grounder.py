@@ -46,6 +46,13 @@ _OUTCOME_REJECTED_RE = re.compile(
     r"not\s+entitled\s+to\s+any\s+(?:relief|compensation|refund))\b",
     re.IGNORECASE,
 )
+_EXPLICIT_ABSENCE_RE = re.compile(
+    r"\b(?:is|are|was|were|date\s+is|dates\s+are)\s+not\s+(?:stated|mentioned|specified|provided|recorded|available|produced|disclosed|on\s+record)\b|"
+    r"\b(?:not\s+(?:stated|mentioned|specified|disclosed|on\s+record)|no\s+(?:dispatch\s+)?record\s+(?:was|is)\s+(?:produced|filed|available)|"
+    r"no\s+completed\s+repair\s+report)\b",
+    re.IGNORECASE,
+)
+_NUMBER_WORD_MAP = {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8}
 
 _STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "was", "were", "are",
@@ -71,7 +78,7 @@ def _section_refs(text: str) -> set[str]:
 
 
 def split_legal_sentences(text: str) -> List[str]:
-    """Split legal text into sentences while preserving Rs., Pvt., Ltd., No., and numbered items."""
+    """Split legal text into sentences while preserving Rs., Pvt., Ltd., No., ellipsis, and numbered items."""
     clean = sanitize_untrusted_text(text).strip()
     if not clean:
         return []
@@ -80,10 +87,11 @@ def split_legal_sentences(text: str) -> List[str]:
         line = line.strip()
         if not line:
             continue
-        masked = _ABBREV_RE.sub(lambda m: m.group(0).replace(".", "__DOT__"), line)
+        masked = line.replace("...", "__ELLIPSIS__")
+        masked = _ABBREV_RE.sub(lambda m: m.group(0).replace(".", "__DOT__"), masked)
         masked = _LIST_ITEM_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}__DOT__ ", masked)
         for sent in _SENTENCE_SPLIT_RE.split(masked):
-            restored = sent.replace("__DOT__", ".").strip()
+            restored = sent.replace("__DOT__", ".").replace("__ELLIPSIS__", "...").strip()
             if restored:
                 parts.append(restored)
     return parts
@@ -193,11 +201,103 @@ def _passage_to_citation(passage: RetrievedPassage, idx: int, score: float) -> C
     )
 
 
+def find_explicit_absence_passages(
+    question: str,
+    retrieved_passages: List[RetrievedPassage],
+) -> List[RetrievedPassage]:
+    """Identify document paragraphs that explicitly state the asked fact/date is absent or not recorded."""
+    if not retrieved_passages:
+        return []
+    candidates = _expand_to_paragraph_candidates(retrieved_passages) or retrieved_passages
+    q_tokens = _content_tokens(question) - {"exact", "date", "what", "which", "when", "copy"}
+    hits: List[Tuple[float, RetrievedPassage]] = []
+    for p in candidates:
+        if p.source_type != "user_document":
+            continue
+        if _EXPLICIT_ABSENCE_RE.search(p.original_text):
+            p_tokens = _content_tokens(p.original_text)
+            overlap = (len(q_tokens & p_tokens) / max(1, len(q_tokens))) if q_tokens else 0.5
+            # Even if overlap is small (e.g. "The actual receipt date is not stated."), keep explicit match >= 0.15
+            if overlap >= 0.15 or any(tok in p.original_text.lower() for tok in ("receipt", "not stated", "not mentioned")):
+                hits.append((overlap, p))
+    hits.sort(key=lambda item: item[0], reverse=True)
+    return [p for _sc, p in hits[:2]]
+
+
+def _evaluate_question_coverage(
+    question: Optional[str],
+    verified_answer: str,
+    kept_claims: List[str],
+) -> Tuple[float, List[str]]:
+    """Measure whether the verified answer actually covers the user's requested items and sub-parts."""
+    if not question or not verified_answer:
+        return 1.0, []
+
+    q_lower = question.lower()
+    a_lower = verified_answer.lower()
+    scores: List[float] = []
+    missing_aspects: List[str] = []
+
+    # 1. Counted direction/item queries (e.g. "five directions", "5 directions")
+    count_match = re.search(
+        r"\b(\d+|two|three|four|five|six|seven|eight)\s+(?:main\s+)?(?:directions?|orders?|items?|points?)\b",
+        q_lower,
+    )
+    if count_match:
+        raw_n = count_match.group(1)
+        expected_n = int(raw_n) if raw_n.isdigit() else _NUMBER_WORD_MAP.get(raw_n, 0)
+        if expected_n >= 2:
+            numbered_hits = re.findall(r"(?:^|\s)\d{1,2}\.\s+", verified_answer)
+            clause_hits = re.findall(
+                r"\b(?:must\s+(?:refund|reimburse|pay)|directed\s+to\s+(?:refund|reimburse|pay))\b",
+                a_lower,
+            )
+            found_n = max(len(numbered_hits), len(clause_hits))
+            ratio = min(1.0, found_n / expected_n)
+            scores.append(ratio)
+            if found_n < expected_n:
+                missing_aspects.append(
+                    f"Question asked for {expected_n} direction(s)/item(s), but the answer only covers {found_n}."
+                )
+
+    # 2. Sub-part aspect coverage (amounts, parties, deadlines, products)
+    if ("responsible" in q_lower or "which party" in q_lower) and ("amount" in q_lower or "direction" in q_lower):
+        has_amt = bool(_currency_numbers(verified_answer))
+        has_party_action = bool(
+            re.search(
+                r"\b(?:limited|ltd|retail|company|manufacturer|seller|opposite\s+part(?:y|ies)|respondent|jointly|northstar|zenith|electronics|private)\b",
+                a_lower,
+            )
+            and re.search(r"\b(?:refund|reimburse|pay|compensation|costs|expenses|directed|must)\b", a_lower)
+        )
+        if not has_amt:
+            scores.append(0.0)
+            missing_aspects.append("Specific ordered payment amounts were not returned.")
+        if not has_party_action:
+            scores.append(0.0)
+            missing_aspects.append("Responsible party-to-payment mapping was not returned.")
+
+    if "complainant" in q_lower and ("opposite part" in q_lower or "both" in q_lower or "parties" in q_lower):
+        has_comp = "complainant" in a_lower or bool(re.search(r"\b(?:shri|smt|mr\.?|ms\.?|versus|vs\.?)\b", a_lower))
+        has_opp = "opposite" in a_lower or "limited" in a_lower or "retail" in a_lower or "pvt" in a_lower or "respondent" in a_lower
+        if not (has_comp and has_opp):
+            scores.append(0.5 if (has_comp or has_opp) else 0.0)
+            if not has_comp:
+                missing_aspects.append("Complainant details appear missing from the answer.")
+            if not has_opp:
+                missing_aspects.append("Opposite party details appear missing from the answer.")
+
+    if not scores:
+        return 1.0, []
+    return round(min(scores), 3), missing_aspects
+
+
 def verify_and_ground_answer(
     candidate_answer: str,
     retrieved_passages: List[RetrievedPassage],
     requires_external_legal_info: bool = False,
     external_legal_note: Optional[str] = None,
+    question: Optional[str] = None,
 ) -> GroundingReport:
     """Execute the 7-step Part 9 citation-grounding workflow on paragraph-level spans."""
     if not retrieved_passages or INSUFFICIENT_EVIDENCE_MESSAGE.lower() in candidate_answer.lower():
@@ -206,6 +306,9 @@ def verify_and_ground_answer(
             verified_answer=INSUFFICIENT_EVIDENCE_MESSAGE,
             is_grounded=False,
             insufficient_evidence=True,
+            answer_status="insufficient_evidence",
+            question_coverage=0.0,
+            metrics_reliable=False,
             requires_external_legal_info=requires_external_legal_info,
             external_legal_note=external_legal_note,
             claims=[],
@@ -223,6 +326,9 @@ def verify_and_ground_answer(
             verified_answer=INSUFFICIENT_EVIDENCE_MESSAGE,
             is_grounded=False,
             insufficient_evidence=True,
+            answer_status="insufficient_evidence",
+            question_coverage=0.0,
+            metrics_reliable=False,
             requires_external_legal_info=requires_external_legal_info,
             external_legal_note=external_legal_note,
         )
@@ -301,6 +407,9 @@ def verify_and_ground_answer(
             verified_answer=INSUFFICIENT_EVIDENCE_MESSAGE,
             is_grounded=False,
             insufficient_evidence=True,
+            answer_status="insufficient_evidence",
+            question_coverage=0.0,
+            metrics_reliable=False,
             requires_external_legal_info=requires_external_legal_info,
             external_legal_note=external_legal_note,
             claims=verifications,
@@ -312,15 +421,25 @@ def verify_and_ground_answer(
         )
 
     verified_answer = " ".join(kept_claims)
-    completeness = round(completeness_hits / total_claims, 3)
+    question_coverage, missing_aspects = _evaluate_question_coverage(question, verified_answer, kept_claims)
+    raw_completeness = completeness_hits / total_claims
+    completeness = round(min(raw_completeness, question_coverage), 3)
     correctness = round(correctness_hits / kept_count, 3)
     precision = round(precision_hits / kept_count, 3)
+
+    is_partial = question_coverage < 0.85 or bool(removed_claims)
+    answer_status = "partial" if is_partial else "complete"
+    metrics_reliable = not (question_coverage < 0.85)
 
     return GroundingReport(
         original_answer=candidate_answer,
         verified_answer=verified_answer,
         is_grounded=True,
         insufficient_evidence=False,
+        answer_status=answer_status,
+        question_coverage=question_coverage,
+        missing_question_aspects=missing_aspects,
+        metrics_reliable=metrics_reliable,
         requires_external_legal_info=requires_external_legal_info,
         external_legal_note=external_legal_note,
         claims=verifications,

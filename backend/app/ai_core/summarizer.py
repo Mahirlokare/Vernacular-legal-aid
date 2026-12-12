@@ -17,17 +17,26 @@ from app.schemas.qa import DisclaimerBlock, StructuredSummary, SummarySection
 from app.schemas.retrieval import RetrievedPassage
 from app.tools.deadline_extractor import extract_deadlines_from_document
 
-_SECTION_SPECS: List[Tuple[str, str, List[LegalSectionType], bool]] = [
-    ("document_identification", "1. Document Identification", [LegalSectionType.CASE_DETAILS], False),
-    ("facts", "2. Facts of the Case", [LegalSectionType.FACTS], True),
-    ("relief_claimed", "2b. Relief Claimed / Prayer", [LegalSectionType.RELIEF_CLAIMED], False),
-    ("legal_issues", "3. Main Legal Issues", [LegalSectionType.ISSUES], True),
-    ("relevant_laws", "4. Relevant Laws and Sections", [LegalSectionType.RELEVANT_LAWS], True),
-    ("arguments", "5. Arguments", [LegalSectionType.ARGUMENTS], False),
-    ("court_reasoning", "6. Court Reasoning", [LegalSectionType.COURT_REASONING], True),
-    ("final_order", "7. Final Order or Decision", [LegalSectionType.FINAL_ORDER], True),
-    ("important_dates", "8. Important Dates & Deadlines", [LegalSectionType.IMPORTANT_DATES], False),
+_SECTION_SPECS: List[Tuple[str, str, List[LegalSectionType], bool, int]] = [
+    ("document_identification", "1. Document Identification & Case Background", [LegalSectionType.CASE_DETAILS], False, 8),
+    ("facts", "3. Facts of the Case", [LegalSectionType.FACTS], True, 14),
+    ("legal_issues", "4. Legal Issues", [LegalSectionType.ISSUES], True, 8),
+    ("arguments", "5. Arguments of the Parties", [LegalSectionType.ARGUMENTS], False, 10),
+    ("evidence", "6. Evidence Considered", [LegalSectionType.EVIDENCE], False, 12),
+    ("findings", "7. Court / Commission Findings", [LegalSectionType.FINDINGS], False, 10),
+    ("court_reasoning", "8. Court Reasoning", [LegalSectionType.COURT_REASONING], True, 10),
+    ("relief_claimed", "9. Relief Originally Claimed", [LegalSectionType.RELIEF_CLAIMED], False, 8),
+    ("final_order", "10. Final Order & Directions", [LegalSectionType.FINAL_ORDER], True, 25),
+    ("important_dates", "11. Important Dates & Deadlines", [LegalSectionType.IMPORTANT_DATES], False, 12),
+    ("relevant_laws", "12. Relevant Laws and Sections", [LegalSectionType.RELEVANT_LAWS], True, 8),
 ]
+
+_EXHIBIT_LINE_RE = re.compile(r"^(?:Ex\.?\s*|Exhibit\s+|Annexure\s+)?(?:C|OP|R|P|A)-\d+\b\s*[:\-\s]", re.IGNORECASE)
+_PARTY_ROLE_RE = re.compile(
+    r"\b(?:Complainant|Petitioner|Appellant|Opposite\s+Part(?:y|ies)|Respondent|Defendant|OP\s*\d*|Versus|Vs\.?)\b",
+    re.IGNORECASE,
+)
+_ORDER_AMOUNT_RE = re.compile(r"(?:Rs\.?\s*[\d,]+(?:\.\d+)?(?:/-)?|₹\s*[\d,]+(?:\.\d+)?)", re.IGNORECASE)
 
 _LAW_RE = re.compile(
     r"\b(?:(?:Section|Sec\.|Article|Art\.|Order|Rule)\s+\d+(?:\([0-9A-Za-z]+\))*|"
@@ -57,26 +66,98 @@ def _is_bare_heading(text: str) -> bool:
     return False
 
 
-def _extractive_section_summary(paragraphs_text: List[str], max_sentences: int = 4) -> str:
+def _extractive_section_summary(
+    paragraphs_text: List[str],
+    max_sentences: int = 4,
+    preserve_lines: bool = False,
+) -> str:
     body_chunks = [sanitize_untrusted_text(t) for t in paragraphs_text if t.strip() and not _is_bare_heading(t)]
     if not body_chunks:
         body_chunks = [sanitize_untrusted_text(t) for t in paragraphs_text if t.strip()]
     joined = "\n".join(body_chunks)
     sentences = [s for s in split_legal_sentences(joined) if not _is_bare_heading(s)]
     if not sentences:
-        return joined[:600]
+        return joined[:800]
+    sep = "\n" if preserve_lines else " "
     if len(sentences) <= max_sentences:
-        return " ".join(sentences)
+        return sep.join(sentences)
 
     # Rank sentences by legal information density while preserving reading order
     scored = []
     for idx, sent in enumerate(sentences):
         hits = len(_INFO_HINT_RE.findall(sent))
-        len_bonus = 0.5 if 40 <= len(sent) <= 260 else 0.0
-        scored.append((hits + len_bonus + (0.2 if idx == 0 else 0.0), idx, sent))
+        is_numbered = 1.2 if re.match(r"^\d{1,2}\.\s+", sent) else 0.0
+        len_bonus = 0.5 if 40 <= len(sent) <= 280 else 0.0
+        scored.append((hits + is_numbered + len_bonus + (0.2 if idx == 0 else 0.0), idx, sent))
     top_indices = {idx for _sc, idx, _s in sorted(scored, key=lambda x: x[0], reverse=True)[:max_sentences]}
     chosen = [sent for idx, sent in enumerate(sentences) if idx in top_indices]
-    return " ".join(chosen)
+    return sep.join(chosen)
+
+
+def _build_practical_meaning_text(
+    order_sec: Optional[SummarySection],
+    findings_sec: Optional[SummarySection],
+    deadline_items: List[Any],
+    full_text: str,
+) -> str:
+    """Synthesize a plain-language citizen guide without copying Final Order verbatim."""
+    parts: List[str] = []
+    if order_sec:
+        order_body = order_sec.content
+        lower_order = order_body.lower()
+        if "partly allowed" in lower_order:
+            outcome_phrase = "The complaint was partly allowed in favour of the complainant."
+        elif "allowed" in lower_order:
+            outcome_phrase = "The complaint was allowed with binding relief."
+        elif "dismissed" in lower_order:
+            outcome_phrase = "The complaint was dismissed without granting relief."
+        else:
+            outcome_phrase = "The authority issued binding operative directions in the final order."
+
+        numbered_dirs = re.findall(r"(?:^|\n|\s)(\d{1,2})\.\s+", order_body)
+        amounts = list(dict.fromkeys(_ORDER_AMOUNT_RE.findall(order_body)))
+        detail_bits: List[str] = [outcome_phrase]
+        if numbered_dirs:
+            detail_bits.append(f"The order sets out {len(numbered_dirs)} numbered direction(s).")
+        if amounts:
+            detail_bits.append(
+                "Financial liabilities ordered in the decision involve amounts: " + ", ".join(amounts[:6]) + "."
+            )
+        parts.append("In practical terms: " + " ".join(detail_bits))
+    else:
+        parts.append(
+            "No final binding court order is present in this document (it may be a notice, pleading, or interim record); check any demands or deadlines carefully."
+        )
+
+    if findings_sec and order_sec:
+        parts.append("Review Section 7 (Findings) & Section 8 (Court Reasoning) to see why liability was established.")
+
+    actionable_deadlines = [
+        d
+        for d in deadline_items
+        if d.category
+        in (
+            DateCategory.EXPLICIT_DEADLINE,
+            DateCategory.FUTURE_HEARING_DATE,
+            DateCategory.EVENT_DEPENDENT_DEADLINE,
+        )
+    ]
+    if actionable_deadlines:
+        dl_summary = "; ".join(
+            f"{d.original_expression} ({d.category.value.replace('_', ' ')})"
+            for d in actionable_deadlines[:4]
+        )
+        parts.append(f"Upcoming & compliance timeline: {dl_summary}.")
+
+    if re.search(r"receipt\s+date\s+is\s+not\s+stated|actual\s+receipt\s+date\s+is\s+not\s+stated", full_text, re.IGNORECASE):
+        parts.append(
+            "Important trigger warning: Compliance countdown starts from order receipt, and the actual receipt date is not recorded in the text—confirm service/receipt date before calculating due dates."
+        )
+
+    parts.append(
+        "Next steps: Keep certified order copies, invoices, and payment proofs safely; if unpaid or needing legal representation, contact a qualified advocate or NALSA Helpline 15100."
+    )
+    return "\n".join(parts)
 
 
 def _hierarchical_llm_summarize(
@@ -233,11 +314,18 @@ def summarize_parsed_document(
     else:
         para_lookup = {p.paragraph_id: p for p in parsed_doc.paragraphs}
         deadline_res = extract_deadlines_from_document(parsed_doc)
+        full_doc_text = "\n".join(p.original_text for p in parsed_doc.paragraphs)
 
-        for key, title, sec_types, warn_if_absent in _SECTION_SPECS:
+        for key, title, sec_types, warn_if_absent, sec_max_sents in _SECTION_SPECS:
             matched_paras: List[ExtractedParagraph] = []
             for st in sec_types:
                 matched_paras.extend(by_type.get(st, []))
+
+            if key == "court_reasoning":
+                # Never allow documentary exhibit rows (e.g. "C-1: ...") inside Court Reasoning
+                matched_paras = [p for p in matched_paras if not _EXHIBIT_LINE_RE.match(p.original_text.strip())]
+                if not matched_paras and by_type.get(LegalSectionType.FINDINGS):
+                    matched_paras = [p for p in by_type[LegalSectionType.FINDINGS] if not _is_bare_heading(p.original_text)]
 
             if key == "important_dates":
                 # Build categorized dates strictly from DeadlineExtractor rather than raw regex dumps
@@ -252,26 +340,30 @@ def summarize_parsed_document(
                         DateCategory.RULE_INFERRED_DEADLINE,
                     )
                 ]
+                interest_dates = [d for d in deadline_res.items if d.category == DateCategory.INTEREST_CALCULATION_DATE]
                 historical = [d for d in deadline_res.items if d.category == DateCategory.PAST_DATE]
                 date_paras_ids = list(
-                    dict.fromkeys([d.paragraph_id for d in (actionable + historical)] + [p.paragraph_id for p in matched_paras])
+                    dict.fromkeys([d.paragraph_id for d in (actionable + interest_dates + historical)] + [p.paragraph_id for p in matched_paras])
                 )
                 matched_paras = [para_lookup[pid] for pid in date_paras_ids if pid in para_lookup]
-                if not actionable and not historical and not matched_paras:
+                if not actionable and not interest_dates and not historical and not matched_paras:
                     continue
 
                 parts = []
                 if actionable:
                     act_str = "; ".join(
                         f"{d.original_expression} ({d.category.value.replace('_', ' ')}: {d.associated_event})"
-                        for d in actionable[:4]
+                        for d in actionable[:6]
                     )
                     parts.append(f"Compliance & upcoming dates: {act_str}.")
+                if interest_dates:
+                    int_str = ", ".join(d.original_expression for d in interest_dates[:4])
+                    parts.append(f"Interest calculation start date(s): {int_str}.")
                 if historical:
-                    hist_str = ", ".join(d.original_expression for d in historical[:4])
+                    hist_str = ", ".join(d.original_expression for d in historical[:8])
                     parts.append(f"Historical case dates noted: {hist_str}.")
-                content = " ".join(parts) if parts else _extractive_section_summary([p.original_text for p in matched_paras], max_sentences=3)
-                citations = _verify_section_citations(content, matched_paras, key, parsed_doc.document_id)
+                content = "\n".join(parts) if parts else _extractive_section_summary([p.original_text for p in matched_paras], max_sentences=sec_max_sents)
+                citations = _verify_section_citations(content, matched_paras, key, parsed_doc.document_id, max_citations=6)
                 sections.append(
                     SummarySection(
                         key=key,
@@ -306,9 +398,20 @@ def summarize_parsed_document(
                 continue
 
             body_texts = [sanitize_untrusted_text(p.original_text) for p in body_paras]
+            preserve_lines = key in ("final_order", "evidence", "findings")
             llm_out = _hierarchical_llm_summarize(title, body_texts, llm) if llm.is_llm_configured() else None
-            content = llm_out or _extractive_section_summary([p.original_text for p in body_paras], max_sentences=4)
-            citations = _verify_section_citations(content, body_paras, key, parsed_doc.document_id)
+            content = llm_out or _extractive_section_summary(
+                [p.original_text for p in body_paras],
+                max_sentences=sec_max_sents,
+                preserve_lines=preserve_lines,
+            )
+            citations = _verify_section_citations(
+                content,
+                body_paras,
+                key,
+                parsed_doc.document_id,
+                max_citations=8 if key in ("final_order", "evidence", "facts") else 4,
+            )
 
             sections.append(
                 SummarySection(
@@ -320,50 +423,50 @@ def summarize_parsed_document(
                 )
             )
 
-        # 9. Practical Meaning in Simple Language: derived strictly from Final Order + actionable deadlines (NEVER relief_claimed!)
-        practical_parts: List[str] = []
-        practical_cits: List[Citation] = []
+            # Immediately insert dedicated 2. Parties Involved right after Document Identification
+            if key == "document_identification":
+                party_lines = [
+                    p.original_text.strip()
+                    for p in parsed_doc.paragraphs
+                    if p.section_type == LegalSectionType.CASE_DETAILS and _PARTY_ROLE_RE.search(p.original_text)
+                ]
+                if party_lines:
+                    parties_text = "\n".join(list(dict.fromkeys(party_lines))[:6])
+                    sections.append(
+                        SummarySection(
+                            key="parties_involved",
+                            title="2. Parties Involved",
+                            content=parties_text,
+                            translated_content=_translate_if_needed(parties_text),
+                            citations=_verify_section_citations(parties_text, body_paras, "parties_involved", parsed_doc.document_id),
+                        )
+                    )
+
+        # 13. Practical Meaning in Simple Language: synthesized citizen guide (NOT verbatim final_order repeat!)
         order_sec = next((s for s in sections if s.key == "final_order"), None)
+        findings_sec = next((s for s in sections if s.key == "findings"), None)
+        dates_sec = next((s for s in sections if s.key == "important_dates"), None)
+        practical_cits: List[Citation] = []
         if order_sec:
-            practical_parts.append(f"Final court outcome / direction: {order_sec.content}")
             practical_cits.extend(order_sec.citations[:2])
-        else:
-            practical_parts.append(
-                "No final binding court order is present in this document (it may be a notice, pleading, or interim record); check any demands or deadlines carefully."
-            )
+        if dates_sec:
+            for cit in dates_sec.citations[:2]:
+                if all(c.paragraph_id != cit.paragraph_id for c in practical_cits):
+                    practical_cits.append(cit)
 
-        actionable_deadlines = [
-            d
-            for d in deadline_res.items
-            if d.category
-            in (
-                DateCategory.EXPLICIT_DEADLINE,
-                DateCategory.FUTURE_HEARING_DATE,
-                DateCategory.EVENT_DEPENDENT_DEADLINE,
-            )
-        ]
-        if actionable_deadlines:
-            dl_summary = "; ".join(
-                f"{d.original_expression} ({d.category.value.replace('_', ' ')})"
-                for d in actionable_deadlines[:3]
-            )
-            practical_parts.append(f"Actionable deadlines / hearings: {dl_summary}.")
-            dates_sec = next((s for s in sections if s.key == "important_dates"), None)
-            if dates_sec:
-                for cit in dates_sec.citations[:2]:
-                    if all(c.paragraph_id != cit.paragraph_id for c in practical_cits):
-                        practical_cits.append(cit)
-
-        practical_text = " ".join(practical_parts)
+        practical_text = _build_practical_meaning_text(order_sec, findings_sec, deadline_res.items, full_doc_text)
         sections.append(
             SummarySection(
                 key="practical_meaning",
-                title="9. Practical Meaning in Simple Language",
+                title="13. Practical Meaning for Citizens",
                 content=practical_text,
                 translated_content=_translate_if_needed(practical_text),
                 citations=practical_cits,
             )
         )
+
+        if re.search(r"receipt\s+date\s+is\s+not\s+stated|actual\s+receipt\s+date\s+is\s+not\s+stated", full_doc_text, re.IGNORECASE):
+            missing_notes.append("The actual date of receipt of the order by the opposite party/parties is not stated in the document.")
 
     for w in getattr(parsed_doc, "warnings", []):
         if w not in missing_notes:
@@ -376,15 +479,15 @@ def summarize_parsed_document(
 
     if translation_fallback_noted:
         missing_notes.append(
-            "Translation used offline glossary approximation because no live neural/LLM translator was active; verify exact wording against Original English."
+            "Complete vernacular summary translation is unavailable in offline CPU mode (configure an LLM API key or IndicTrans2); verified English summary text is preserved below."
         )
 
     if missing_notes:
-        uncert_text = " ".join(missing_notes)
+        uncert_text = "\n".join(f"- {n}" for n in missing_notes)
         sections.append(
             SummarySection(
                 key="uncertainties",
-                title="10. Uncertainties or Missing Information",
+                title="14. Missing or Unverified Information",
                 content=uncert_text,
                 translated_content=_translate_if_needed(uncert_text),
                 citations=[],

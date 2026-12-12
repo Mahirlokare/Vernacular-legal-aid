@@ -25,7 +25,11 @@ class Settings(BaseSettings):
     strict_provider_errors: bool = False
     max_upload_mb: int = 15
     data_retention_hours: int = 24
-    allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    allowed_origins: str = (
+        "http://localhost:3000,http://127.0.0.1:3000,"
+        "http://localhost:3001,http://127.0.0.1:3001,"
+        "https://nyayasetu.mahirlokare.workers.dev"
+    )
     rate_limit_per_minute: int = 60
 
     @property

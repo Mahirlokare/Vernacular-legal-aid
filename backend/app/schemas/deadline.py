@@ -14,6 +14,7 @@ class DateCategory(str, Enum):
     EXPLICIT_DEADLINE = "explicit_deadline"
     EVENT_DEPENDENT_DEADLINE = "event_dependent_deadline"
     RULE_INFERRED_DEADLINE = "rule_inferred_deadline"
+    INTEREST_CALCULATION_DATE = "interest_calculation_date"
     UNCERTAIN_DATE = "uncertain_date"
 
 
@@ -28,6 +29,7 @@ class ExtractedDateItem(BaseModel):
     page_number: int
     paragraph_id: str
     reason: str
+    trigger_event: Optional[str] = None
     requires_external_verification: bool = False
     external_rule_reference: Optional[str] = None
 

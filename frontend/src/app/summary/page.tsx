@@ -174,7 +174,7 @@ function SummaryContent() {
                 <h2 className="font-editorial text-xl font-medium text-[var(--ink-primary)]">
                   {sec.title}
                 </h2>
-                <p className="text-[15px] leading-relaxed text-[var(--ink-primary)]">
+                <p className="whitespace-pre-line text-[15px] leading-relaxed text-[var(--ink-primary)]">
                   {showOriginal ? sec.content : sec.translated_content || sec.content}
                 </p>
 

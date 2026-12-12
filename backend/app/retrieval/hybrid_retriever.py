@@ -28,6 +28,50 @@ _STOPWORDS = {
 _GENERIC_LEGAL_BOILERPLATE = {"court", "commission", "document", "case", "order", "party", "parties", "law", "act"}
 
 
+_FINAL_ORDER_INTENT_RE = re.compile(
+    r"\b(?:final\s+order|operative\s+order|directions?\s+(?:issued|passed|given)|"
+    r"(?:all|every|five|four|three|six|list)\s+(?:of\s+)?(?:the\s+)?directions?|"
+    r"what\s+did\s+the\s+(?:court|commission|tribunal)\s+(?:order|direct|decide|award)|"
+    r"final\s+order\s+and\s+compliance)\b",
+    re.IGNORECASE,
+)
+_PARTIES_INTENT_RE = re.compile(
+    r"\b(?:complainant|petitioner|appellant|opposite\s+part(?:y|ies)|respondent|"
+    r"parties|who\s+filed|against\s+whom|memo\s+of\s+parties|names?)\b",
+    re.IGNORECASE,
+)
+_PRODUCT_FACTS_INTENT_RE = re.compile(
+    r"\b(?:product|service|appliance|heater|refrigerator|purchased|bought|"
+    r"invoice|defect|fault|technician|ticket|facts?|happened|warranty)\b",
+    re.IGNORECASE,
+)
+_DATES_COMPLIANCE_INTENT_RE = re.compile(
+    r"\b(?:deadline|compliance|within\s+\d+\s+days|next\s+(?:hearing|listing)|"
+    r"receipt\s+date|receive\s+a\s+copy|exact\s+date|receipt)\b",
+    re.IGNORECASE,
+)
+_EVIDENCE_FINDINGS_INTENT_RE = re.compile(
+    r"\b(?:evidence|exhibit|findings?|reasoning|dispatch|repair\s+report)\b",
+    re.IGNORECASE,
+)
+_ABSENCE_PASSAGE_RE = re.compile(
+    r"\b(?:not\s+(?:stated|mentioned|specified|provided|recorded|on\s+record|available)|"
+    r"no\s+(?:record|proof|dispatch|report))\b",
+    re.IGNORECASE,
+)
+
+
+def detect_query_intents(query: str) -> Dict[str, bool]:
+    q = query or ""
+    return {
+        "wants_full_final_order": bool(_FINAL_ORDER_INTENT_RE.search(q)),
+        "wants_parties": bool(_PARTIES_INTENT_RE.search(q)),
+        "wants_product_or_facts": bool(_PRODUCT_FACTS_INTENT_RE.search(q)),
+        "wants_dates_or_compliance": bool(_DATES_COMPLIANCE_INTENT_RE.search(q)),
+        "wants_evidence_or_findings": bool(_EVIDENCE_FINDINGS_INTENT_RE.search(q)),
+    }
+
+
 def _tokenize(text: str) -> List[str]:
     return [w for w in _TOKEN_RE.findall((text or "").lower()) if len(w) > 1 and w not in _STOPWORDS]
 
@@ -121,7 +165,12 @@ class HybridRetriever:
         fused.sort(key=lambda x: x.fused_score, reverse=True)
         return fused[: max(top_k * 2, top_k)]
 
-    def _check_evidence_sufficiency(self, query: str, passages: List[RetrievedPassage]) -> bool:
+    def _check_evidence_sufficiency(
+        self,
+        query: str,
+        passages: List[RetrievedPassage],
+        intents: Optional[Dict[str, bool]] = None,
+    ) -> bool:
         if not passages:
             return False
         q_tokens = set(_tokenize(query))
@@ -131,9 +180,9 @@ class HybridRetriever:
         specific_q = {t for t in q_tokens if t not in _GENERIC_LEGAL_BOILERPLATE} or q_tokens
         best_overlap = 0.0
         best_specific_hits = 0
-        has_legal_ref_hit = any(p.legal_ref_score > 0 for p in passages[:3])
+        has_legal_ref_hit = any(p.legal_ref_score > 0 for p in passages[:5])
 
-        for p in passages[:3]:
+        for p in passages[:6]:
             p_tokens = set(_tokenize(p.original_text))
             overlap = len(q_tokens & p_tokens) / len(q_tokens)
             spec_hits = len(specific_q & p_tokens)
@@ -142,11 +191,73 @@ class HybridRetriever:
 
         if has_legal_ref_hit:
             return True
+
+        # Section-level sufficiency only when a legal section directly satisfies a structural query without unrelated domain mismatch
+        if intents:
+            secs = {p.section_type for p in passages}
+            if intents.get("wants_full_final_order") and "final_order" in secs and best_overlap >= 0.05:
+                return True
+            if intents.get("wants_parties") and "case_details" in secs and best_overlap >= 0.05:
+                return True
+
         if best_specific_hits == 0 and any(t not in _GENERIC_LEGAL_BOILERPLATE for t in q_tokens):
             return False
         return best_overlap >= self.min_evidence_overlap
 
+    @staticmethod
+    def _augment_with_section_passages(
+        query: str,
+        reranked_user: List[RetrievedPassage],
+        user_corpus: List[RetrievedPassage],
+        intents: Dict[str, bool],
+        top_k: int,
+    ) -> List[RetrievedPassage]:
+        """Pull whole sections (final_order, case_details, absence notices) for complex multi-part/list queries."""
+        if not user_corpus:
+            return reranked_user
+
+        selected: List[RetrievedPassage] = []
+        seen_cids: set[str] = set()
+
+        def _add(p: RetrievedPassage) -> None:
+            if p.chunk_id not in seen_cids:
+                seen_cids.add(p.chunk_id)
+                selected.append(p)
+
+        def _corpus_by_section(sec_names: tuple[str, ...]) -> List[RetrievedPassage]:
+            matches = [p for p in user_corpus if p.section_type in sec_names]
+            matches.sort(key=lambda p: (p.page_number, p.paragraph_id))
+            return matches
+
+        if intents.get("wants_full_final_order"):
+            for p in _corpus_by_section(("final_order",)):
+                _add(p)
+
+        if intents.get("wants_parties"):
+            for p in _corpus_by_section(("case_details",))[:2]:
+                _add(p)
+
+        if intents.get("wants_product_or_facts") and intents.get("wants_parties"):
+            for p in _corpus_by_section(("facts",))[:2]:
+                _add(p)
+
+        if intents.get("wants_evidence_or_findings"):
+            for p in _corpus_by_section(("findings", "evidence"))[:2]:
+                _add(p)
+
+        if intents.get("wants_dates_or_compliance") or intents.get("wants_full_final_order"):
+            for p in user_corpus:
+                if p.section_type in ("important_dates", "final_order") or _ABSENCE_PASSAGE_RE.search(p.original_text):
+                    _add(p)
+
+        for p in reranked_user:
+            _add(p)
+
+        target_cap = max(top_k, 8) if any(intents.values()) else top_k
+        return selected[:target_cap]
+
     def retrieve(self, rq: RetrievalQuery) -> RetrievalResult:
+        intents = detect_query_intents(rq.query) if rq.document_ids else {}
         user_corpus = self.store.fetch_user_passages(
             owner_id=rq.owner_id,
             document_ids=rq.document_ids or None,
@@ -156,7 +267,7 @@ class HybridRetriever:
             self.store.search_semantic(
                 collection_name="user_documents",
                 query=rq.query,
-                limit=max(rq.top_k * 3, 10),
+                limit=max(rq.top_k * 3, 12),
                 owner_id=rq.owner_id,
                 document_ids=rq.document_ids or None,
                 section_types=rq.section_types or None,
@@ -168,13 +279,17 @@ class HybridRetriever:
         reranked_user = self.reranker.rerank(rq.query, fused_user, top_k=rq.top_k)
         comparison = compare_before_after(rq.query, fused_user, reranked_user) if fused_user else None
 
+        augmented_user = self._augment_with_section_passages(
+            rq.query, reranked_user, user_corpus, intents=intents, top_k=rq.top_k
+        )
+
         external_passages: List[RetrievedPassage] = []
         if rq.include_external_sources:
             ext_corpus = self.store.fetch_external_passages()
             if ext_corpus:
                 extra_terms = " ".join(
                     m.group(0)
-                    for p in reranked_user[:2]
+                    for p in augmented_user[:2]
                     for m in _LEGAL_REF_RE.finditer(p.original_text)
                 )
                 ext_query = f"{rq.query} {extra_terms}".strip()
@@ -193,12 +308,12 @@ class HybridRetriever:
                     or (q_and_cit_tokens and len(q_and_cit_tokens & set(_tokenize(ep.original_text))) >= 2)
                 ]
 
-        has_user_ev = self._check_evidence_sufficiency(rq.query, reranked_user)
+        has_user_ev = self._check_evidence_sufficiency(rq.query, augmented_user, intents=intents)
         has_ext_ev = self._check_evidence_sufficiency(rq.query, external_passages)
 
         return RetrievalResult(
             query=rq.query,
-            user_passages=reranked_user if has_user_ev else [],
+            user_passages=augmented_user if has_user_ev else [],
             external_passages=external_passages if has_ext_ev else [],
             has_sufficient_evidence=(has_user_ev or has_ext_ev),
             comparison=comparison,

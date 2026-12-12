@@ -153,9 +153,12 @@ _LEGAL_GLOSSARY_EN_TO_TARGET: Dict[str, Dict[str, str]] = {
     },
 }
 
-# Rich Indic -> English query-term glossary so regional queries map onto English legal evidence
+# Rich Indic -> English query-term normalization so regional queries map onto English legal evidence
 _INDIC_TO_EN_KEYWORDS: Dict[str, str] = {
     # Hindi
+    "मामले में": "case",
+    "मामले": "case",
+    "प्रकरण": "case",
     "किराये": "rent",
     "किराया": "rent",
     "सुरक्षा जमा": "security deposit",
@@ -170,19 +173,33 @@ _INDIC_TO_EN_KEYWORDS: Dict[str, str] = {
     "निर्णय": "judgment final order",
     "अंतिम आदेश": "final order",
     "आदेश": "order directed",
+    "निर्देश": "directions order",
+    "सभी": "all",
+    "पांच": "five",
+    "पाँच": "five",
+    "जिम्मेदार": "responsible",
     "अंतिम तिथि": "deadline",
     "समय सीमा": "deadline",
     "तारीख": "date",
+    "तिथि": "date",
+    "प्राप्ति": "receipt",
     "मुआवजा": "compensation",
     "हर्जाना": "damages compensation",
     "ब्याज": "interest",
-    "खर्च": "litigation costs",
+    "खर्च": "litigation costs expenses",
     "भुगतान": "pay refund",
     "देना": "pay",
     "शिकायतकर्ता": "complainant",
     "याचिकाकर्ता": "petitioner",
     "प्रतिवादी": "respondent",
+    "विपक्षी पक्षों": "opposite parties",
     "विपक्षी पक्ष": "opposite party",
+    "विरोधी पक्षों": "opposite parties",
+    "विरोधी पक्ष": "opposite party",
+    "पक्षों": "parties",
+    "विपक्षी": "opposite",
+    "दोनों": "both",
+    "नाम": "names",
     "पक्ष": "party",
     "क्या": "what",
     "कब": "when",
@@ -193,8 +210,15 @@ _INDIC_TO_EN_KEYWORDS: Dict[str, str] = {
     "आयोग": "commission",
     "नोटिस": "notice",
     "वारंटी": "warranty",
-    "दोष": "defect",
+    "खराबी": "defect fault",
     "दोषपूर्ण": "defective",
+    "दोष": "defect",
+    "तकनीशियन": "technician",
+    "उत्पाद": "product",
+    "वस्तु": "product",
+    "साक्ष्य": "evidence",
+    "सबूत": "evidence",
+    "निष्कर्ष": "findings",
     "दस्तावेज़": "document",
     "अपील": "appeal",
     "खारिज": "dismissed",
@@ -207,25 +231,55 @@ _INDIC_TO_EN_KEYWORDS: Dict[str, str] = {
     "मकान मालिक": "landlord",
     "किरायेदार": "tenant",
     # Marathi
+    "प्रकरणातील": "case",
+    "तक्रारदार": "complainant",
+    "दोन्ही": "both",
+    "विरोधी पक्षांची": "opposite parties",
+    "विरुद्ध पक्षांची": "opposite parties",
+    "विरोधी पक्ष": "opposite party",
+    "विरुद्ध पक्ष": "opposite party",
+    "विरोधी": "opposite",
+    "विरुद्ध": "opposite",
+    "पक्षांची": "parties",
+    "पक्षांचे": "parties",
+    "पक्ष": "party",
+    "नावे": "names",
+    "नाव": "name",
+    "अंतिम आदेश": "final order",
+    "आदेश": "order directed",
+    "निर्देश": "directions order",
+    "सर्व": "all",
+    "पाच": "five",
+    "जबाबदार": "responsible",
     "रक्कम": "amount",
     "परतावा": "refund",
     "नुकसान भरपाई": "compensation damages",
     "भरपाई": "compensation",
     "मुदत": "deadline limitation",
-    "तक्रारदार": "complainant",
-    "विरुद्ध पक्ष": "opposite party",
+    "तारीख": "date",
+    "प्राप्ती": "receipt",
     "न्यायालयाने": "court",
+    "न्यायालय": "court",
+    "आयोग": "commission",
     "सुनावणी": "hearing",
     "कायदा": "law act",
     "कलम": "section",
     "भाडे": "rent",
     "ठेव": "deposit",
+    "उत्पादन": "product",
+    "वस्तू": "product",
+    "वॉरंटी": "warranty",
+    "त्रुटी": "defect",
+    "पुरावा": "evidence",
+    "निष्कर्ष": "findings",
+    "खटल्याचा खर्च": "litigation costs",
+    "खर्च": "costs expenses",
+    "व्याज": "interest",
     "काय": "what",
     "कधी": "when",
     "किती": "how much",
     "कोणत्या": "which",
-    "खटल्याचा खर्च": "litigation costs",
-    "व्याज": "interest",
+    "कोण": "who",
     # Tamil
     "கட்டணம்": "amount",
     "தொகை": "amount",
@@ -255,6 +309,11 @@ _INDIC_TO_EN_KEYWORDS: Dict[str, str] = {
     "பாதுகாப்பு வைப்புத்தொகை": "security deposit",
     "வாடகை": "rent",
 }
+
+_INDIC_STOP_FILLERS = re.compile(
+    r"(?<!\S)(?:इस|या|में|के|की|का|को|से|ने|और|आणि|हैं|है|आहेत|आहे|होंगे|किया|गया|दिया)(?!\S)",
+    re.UNICODE,
+)
 
 _TRANSLATION_PROMPT = ChatPromptTemplate.from_messages(
     [
@@ -325,9 +384,9 @@ class BaseTranslator(ABC):
 
 
 class LocalGlossaryTranslator(BaseTranslator):
-    """Deterministic CPU-offline translator preserving legal entities and signaling fallback status."""
+    """Offline translator: translates Indic queries for retrieval and preserves clean English on fallback (never hybrid word-swaps)."""
 
-    engine_name = "glossary_fallback"
+    engine_name = "translation_unavailable_english_preserved"
 
     def translate(self, text: str, source_lang: str, target_lang: str) -> TranslationResult:
         validate_language(source_lang)
@@ -348,15 +407,12 @@ class LocalGlossaryTranslator(BaseTranslator):
 
         protected, mapping = protect_legal_entities(text)
         preserved_terms = list(mapping.values())
-        fallback_warning = (
-            "Offline glossary approximation used (configure LLM_PROVIDER or IndicTrans2 for full vernacular translation); "
-            "always verify exact wording against original English source citations."
-        )
 
         if target_lang == "en":
             translated = protected
             for indic_term, en_term in sorted(_INDIC_TO_EN_KEYWORDS.items(), key=lambda kv: -len(kv[0])):
                 translated = translated.replace(indic_term, f" {en_term} ")
+            translated = _INDIC_STOP_FILLERS.sub(" ", translated)
             translated = re.sub(r"\s+", " ", translated).strip()
             translated = restore_legal_entities(translated, mapping)
             return TranslationResult(
@@ -364,9 +420,12 @@ class LocalGlossaryTranslator(BaseTranslator):
                 translated_text=translated,
                 source_language=source_lang,
                 target_language=target_lang,
-                translation_engine=self.engine_name,
+                translation_engine="indic_query_normalized",
                 is_fallback=True,
-                warning=fallback_warning,
+                warning=(
+                    "Offline query normalization was used because no neural translator or LLM API key is configured; "
+                    "retrieving evidence against the original English document."
+                ),
                 preserved_terms=preserved_terms,
                 term_mappings=mapping,
             )
@@ -379,27 +438,27 @@ class LocalGlossaryTranslator(BaseTranslator):
                 translated_text=translated_body,
                 source_language=source_lang,
                 target_language=target_lang,
-                translation_engine=self.engine_name,
+                translation_engine="verified_template_localization",
                 is_fallback=False,
                 warning=None,
                 preserved_terms=preserved_terms,
                 term_mappings=mapping,
             )
 
-        translated_body = protected
-        for en_phrase, target_phrase in sorted(glossary.items(), key=lambda kv: -len(kv[0])):
-            pattern = re.compile(rf"\b{re.escape(en_phrase)}\b", re.IGNORECASE)
-            translated_body = pattern.sub(target_phrase, translated_body)
-        translated_body = restore_legal_entities(translated_body, mapping)
-
+        # Strict rule: never inject scattered Indic words into English prose; preserve clean English + honest notice
+        lang_label = SUPPORTED_LANGUAGES[target_lang].name
+        unavailable_notice = (
+            f"Complete {lang_label} translation is unavailable in offline CPU mode (configure an LLM API key or IndicTrans2). "
+            "Preserving the verified English response below to avoid inaccurate mixed-language wording."
+        )
         return TranslationResult(
             original_text=text,
-            translated_text=translated_body,
+            translated_text=text,
             source_language=source_lang,
             target_language=target_lang,
             translation_engine=self.engine_name,
             is_fallback=True,
-            warning=fallback_warning,
+            warning=unavailable_notice,
             preserved_terms=preserved_terms,
             term_mappings=mapping,
         )
@@ -431,7 +490,7 @@ class LLMTranslator(BaseTranslator):
         if not out or err:
             res = self._fallback.translate(text, source_lang, target_lang)
             res.is_fallback = True
-            res.translation_engine = f"glossary_fallback (degraded: {err or 'empty_llm_output'})"
+            res.translation_engine = f"translation_unavailable_english_preserved (degraded: {err or 'empty_llm_output'})"
             res.warning = err or res.warning
             return res
 
@@ -497,7 +556,7 @@ class IndicTrans2Translator(BaseTranslator):
                 raise RuntimeError("TRANSLATION_PROVIDER=indictrans2 but torch/transformers not installed.") from exc
             res = self._fallback.translate(text, source_lang, target_lang)
             res.is_fallback = True
-            res.translation_engine = "glossary_fallback (indictrans2 ML dependencies not installed)"
+            res.translation_engine = "translation_unavailable_english_preserved (indictrans2 ML dependencies not installed)"
             return res
 
         src_flores = SUPPORTED_LANGUAGES[source_lang].flores_code
@@ -538,7 +597,7 @@ class IndicTrans2Translator(BaseTranslator):
                 raise RuntimeError(f"IndicTrans2 translation failed: {type(exc).__name__}") from exc
             res = self._fallback.translate(text, source_lang, target_lang)
             res.is_fallback = True
-            res.translation_engine = f"glossary_fallback (degraded: {type(exc).__name__})"
+            res.translation_engine = f"translation_unavailable_english_preserved (degraded: {type(exc).__name__})"
             return res
 
 

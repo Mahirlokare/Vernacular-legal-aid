@@ -201,12 +201,24 @@ export default function QAPage() {
                 <div className="flex items-center gap-2">
                   <span
                     className={`rounded px-2 py-0.5 font-mono text-[11px] font-bold uppercase ${
-                      result.insufficient_evidence
+                      result.grounding?.answer_status === "explicit_absence"
+                        ? "bg-[var(--status-caution-soft)] text-[var(--status-caution)]"
+                        : result.insufficient_evidence
+                        ? "bg-[var(--status-caution-soft)] text-[var(--status-caution)]"
+                        : result.grounding?.answer_status === "partial" || result.grounding?.answer_status === "degraded_translation"
                         ? "bg-[var(--status-caution-soft)] text-[var(--status-caution)]"
                         : "bg-[var(--status-verified-soft)] text-[var(--status-verified)]"
                     }`}
                   >
-                    {result.insufficient_evidence ? "Insufficient Evidence" : "Citation Grounded"}
+                    {result.grounding?.answer_status === "explicit_absence"
+                      ? "Explicitly Not Stated in Document"
+                      : result.insufficient_evidence
+                      ? "Insufficient Evidence"
+                      : result.grounding?.answer_status === "partial"
+                      ? "Partial Answer (Review Gaps)"
+                      : result.grounding?.answer_status === "degraded_translation"
+                      ? "English Preserved (Translation Unavailable)"
+                      : "Citation Grounded"}
                   </span>
                   <span className="font-mono text-[11px] text-[var(--ink-muted)]">
                     {result.translation_engine}
@@ -224,16 +236,27 @@ export default function QAPage() {
                 )}
               </div>
 
-              <p className="text-[15px] leading-relaxed text-[var(--ink-primary)]">
+              <p className="whitespace-pre-line text-[15px] leading-relaxed text-[var(--ink-primary)]">
                 {showEnglishOriginal ? result.original_english_answer : result.answer}
               </p>
 
-              {(result.translation_engine.includes("glossary_fallback") ||
+              {(result.translation_engine.includes("translation_unavailable") ||
+                result.translation_engine.includes("glossary_fallback") ||
                 result.translation_engine.includes("degraded") ||
                 result.translation_engine === "sample_fixture_preview" ||
                 result.translation_engine === "supabase_statute_lookup") && (
                 <InlineAlert variant="warning">
-                  Mode notice ({result.translation_engine}): verify exact legal wording and regional wording against the English source citations below.
+                  Translation / mode notice ({result.translation_engine}): Complete neural or LLM translation is not active for this response, so verified English text is preserved without mixed-language substitution. Inspect exact wording against the English source citations below.
+                </InlineAlert>
+              )}
+
+              {result.grounding?.missing_question_aspects && result.grounding.missing_question_aspects.length > 0 && (
+                <InlineAlert variant="warning" title="Partial Answer Notice">
+                  <ul className="list-disc pl-4 text-xs space-y-1">
+                    {result.grounding.missing_question_aspects.map((gap, idx) => (
+                      <li key={idx}>{gap}</li>
+                    ))}
+                  </ul>
                 </InlineAlert>
               )}
 
@@ -248,11 +271,11 @@ export default function QAPage() {
                 </div>
               )}
 
-              {result.grounding && !result.insufficient_evidence && (
+              {result.grounding && !result.insufficient_evidence && result.grounding.metrics_reliable !== false && result.grounding.answer_status === "complete" ? (
                 <div className="grid grid-cols-3 gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-center">
                   <div>
                     <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                      Completeness
+                      Citation Coverage
                     </div>
                     <div className="font-mono text-sm font-semibold text-[var(--ink-primary)]">
                       {(result.grounding.citation_completeness * 100).toFixed(0)}%
@@ -260,7 +283,7 @@ export default function QAPage() {
                   </div>
                   <div>
                     <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                      Correctness
+                      Claim Support
                     </div>
                     <div className="font-mono text-sm font-semibold text-[var(--status-verified)]">
                       {(result.grounding.citation_correctness * 100).toFixed(0)}%
@@ -268,12 +291,21 @@ export default function QAPage() {
                   </div>
                   <div>
                     <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                      Precision
+                      Citation Precision
                     </div>
                     <div className="font-mono text-sm font-semibold text-[var(--accent-navy)]">
                       {(result.grounding.citation_precision * 100).toFixed(0)}%
                     </div>
                   </div>
+                </div>
+              ) : result.grounding && !result.insufficient_evidence && (
+                <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--ink-secondary)]">
+                  Estimated question coverage:{" "}
+                  <strong className="font-mono text-[var(--ink-primary)]">
+                    {((result.grounding.question_coverage ?? result.grounding.citation_completeness) * 100).toFixed(0)}%
+                  </strong>
+                  {" · "}
+                  Unverified or degraded responses suppress full 100% quality badges.
                 </div>
               )}
 

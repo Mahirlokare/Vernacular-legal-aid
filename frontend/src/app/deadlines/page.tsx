@@ -119,6 +119,7 @@ export default function DeadlinesPage() {
     explicit: items.filter((i) => i.category === "explicit_deadline").length,
     hearing: items.filter((i) => i.category === "future_hearing_date").length,
     eventDep: items.filter((i) => i.category === "event_dependent_deadline").length,
+    interest: items.filter((i) => i.category === "interest_calculation_date").length,
     past: items.filter((i) => i.category === "past_date").length,
   };
 
@@ -173,7 +174,7 @@ export default function DeadlinesPage() {
 
       {/* Category Summary Strip */}
       {items.length > 0 && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
             <div className="text-[10px] font-bold uppercase text-[var(--accent-terracotta)]">
               Explicit Deadlines
@@ -196,6 +197,14 @@ export default function DeadlinesPage() {
             </div>
             <div className="mt-0.5 font-mono text-xl font-semibold text-[var(--ink-primary)]">
               {counts.eventDep}
+            </div>
+          </div>
+          <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+            <div className="text-[10px] font-bold uppercase text-[var(--ink-secondary)]">
+              Interest Start Date
+            </div>
+            <div className="mt-0.5 font-mono text-xl font-semibold text-[var(--ink-primary)]">
+              {counts.interest}
             </div>
           </div>
           <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
@@ -263,7 +272,13 @@ export default function DeadlinesPage() {
                     </button>
                   </div>
 
-                  <p className="text-sm text-[var(--ink-primary)]">{item.surrounding_sentence}</p>
+                  <p className="text-sm font-medium text-[var(--ink-primary)]">{item.associated_event}</p>
+                  <p className="text-xs text-[var(--ink-secondary)]">{item.surrounding_sentence}</p>
+                  {item.trigger_event && (
+                    <p className="text-xs font-medium text-[var(--status-caution)]">
+                      Trigger event: {item.trigger_event}
+                    </p>
+                  )}
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--ink-secondary)]">
                     <span>{item.reason}</span>

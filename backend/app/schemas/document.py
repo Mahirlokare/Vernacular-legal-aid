@@ -20,6 +20,8 @@ class LegalSectionType(str, Enum):
     ISSUES = "issues"
     RELIEF_CLAIMED = "relief_claimed"
     ARGUMENTS = "arguments"
+    EVIDENCE = "evidence"
+    FINDINGS = "findings"
     RELEVANT_LAWS = "relevant_laws"
     COURT_REASONING = "court_reasoning"
     FINAL_ORDER = "final_order"

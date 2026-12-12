@@ -254,3 +254,11 @@ class AppStorage:
         if not row:
             return None
         return ComplaintDraft.model_validate_json(row["payload_json"])
+
+    def list_complaint_drafts_by_owner(self, owner_id: str) -> List[ComplaintDraft]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT payload_json FROM complaint_drafts WHERE owner_id = ? ORDER BY updated_at DESC",
+                (owner_id,),
+            ).fetchall()
+        return [ComplaintDraft.model_validate_json(row["payload_json"]) for row in rows]

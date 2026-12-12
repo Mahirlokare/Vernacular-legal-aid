@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import logging
+from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel
+
+_cmp_logger = logging.getLogger("vernacular_legal_aid.complaints")
 
 from app.core.auth import get_current_owner
 from app.core.services import get_storage, load_owned_parsed_document
@@ -31,9 +35,27 @@ class ExtractFactsRequest(BaseModel):
     template_id: str = "consumer_dispute_cpa2019_s35"
 
 
+@router.get("", response_model=List[ComplaintDraft])
+async def list_drafts(owner_id: str = Depends(get_current_owner)) -> List[ComplaintDraft]:
+    return get_storage().list_complaint_drafts_by_owner(owner_id)
+
+
 @router.get("/templates")
 async def list_templates() -> dict:
     return {"templates": load_complaint_templates()}
+
+
+@router.get("/{draft_id}", response_model=ComplaintDraft)
+async def get_draft(
+    draft_id: str,
+    owner_id: str = Depends(get_current_owner),
+) -> ComplaintDraft:
+    existing = get_storage().get_complaint_draft(draft_id)
+    if not existing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Draft not found.")
+    if existing.owner_id != owner_id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    return existing
 
 
 @router.post("/extract-facts", response_model=ExtractedComplaintFacts)
@@ -46,6 +68,12 @@ async def extract_facts(
         return extract_candidate_complaint_facts(parsed, template_id=req.template_id)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except Exception as exc:
+        _cmp_logger.exception("extract_facts_failed doc=%s err=%s", req.document_id, type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to extract candidate facts from this document.",
+        ) from exc
 
 
 @router.post("/generate", response_model=ComplaintDraft, status_code=status.HTTP_201_CREATED)

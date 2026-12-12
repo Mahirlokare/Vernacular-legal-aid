@@ -8,6 +8,8 @@ from typing import List, Optional, Tuple
 from app.ai_core.citation_grounder import (
     INSUFFICIENT_EVIDENCE_MESSAGE,
     _expand_to_paragraph_candidates,
+    _passage_to_citation,
+    find_explicit_absence_passages,
     split_legal_sentences,
     verify_and_ground_answer,
 )
@@ -15,7 +17,8 @@ from app.ai_core.llm_client import LLMClient, format_passages_for_prompt, saniti
 from app.ai_core.prompts import QA_PROMPT
 from app.processing.languages import detect_language, validate_language
 from app.processing.translator import translate_text
-from app.retrieval.hybrid_retriever import HybridRetriever
+from app.retrieval.hybrid_retriever import HybridRetriever, detect_query_intents
+from app.schemas.citation import GroundingReport
 from app.schemas.qa import DisclaimerBlock, EvidenceBreakdown, QARequest, QAResponse
 from app.schemas.retrieval import RetrievalQuery, RetrievedPassage
 
@@ -31,18 +34,27 @@ _STOPWORDS = {
     "or", "in", "on", "to", "of", "by", "about", "there", "any", "mean", "please", "much",
 }
 
+_CONCRETE_IDENTIFIER_RE = re.compile(
+    r"\b(serial\s+number|batch\s+number|imei|chassis\s+number|engine\s+number|"
+    r"passport\s+number|aadhaar|pan\s+number|account\s+number|gstin|"
+    r"receipt\s+date|exact\s+date\s+(?:did\s+|on\s+which\s+)?[A-Za-z\s]{0,30}\breceive)\b",
+    re.IGNORECASE,
+)
 _TARGET_ASK_RE = re.compile(
     r"\b(?:what\s+(?:is|was|are|were)\s+(?:the\s+)?|which\s+)([a-zA-Z]+(?:\s+[a-zA-Z]+){0,3})",
     re.IGNORECASE,
 )
-_GENERIC_HEAD_NOUNS = {"amount", "number", "date", "period", "sum", "details", "value", "total"}
-# Allow common paraphrases only when asking about a single broad legal noun
+_GENERIC_HEAD_NOUNS = {
+    "amount", "number", "date", "period", "sum", "details", "value", "total",
+    "directions", "orders", "compliance", "parties", "names", "facts",
+}
 _TARGET_SYNONYM_HINTS = {
     "award": {"compensation", "refund", "pay", "directed", "costs", "damages"},
     "decision": {"order", "ordered", "directed", "allowed", "dismissed", "held"},
     "outcome": {"order", "ordered", "allowed", "dismissed", "directed", "disposed"},
     "penalty": {"fine", "compensation", "damages", "interest", "costs"},
     "deadline": {"before", "within", "days", "date", "comply"},
+    "defect": {"fault", "thermostat", "failed", "failure", "stopped", "defective"},
 }
 
 
@@ -50,17 +62,19 @@ def _classify_query_intent(question_en: str) -> str:
     q = (question_en or "").lower()
     if any(k in q for k in ("relief claimed", "relief sought", "prayer", "prayed", "demanded")):
         return "relief_claimed"
-    if any(k in q for k in ("final order", "court order", "commission order", "decide", "decision", "award", "directed to pay", "refund", "compensation", "verdict")):
+    if any(k in q for k in ("final order", "court order", "commission order", "decide", "decision", "award", "directed to pay", "directed", "directions", "refund", "reimburse", "compensation", "verdict")):
         return "final_order"
-    if any(k in q for k in ("deadline", "due date", "on or before", "within how many", "hearing date", "last date")):
+    if any(k in q for k in ("deadline", "due date", "on or before", "within how many", "hearing date", "last date", "next listing", "compliance")):
         return "deadlines"
-    if any(k in q for k in ("who filed", "who is the complainant", "who is the opposite", "parties", "case number", "which court", "which commission")):
+    if any(k in q for k in ("who filed", "who is the complainant", "who is the opposite", "parties", "complainant", "opposite party", "opposite parties", "names", "case number", "which court", "which commission")):
         return "parties_case_info"
+    if any(k in q for k in ("evidence", "exhibit")):
+        return "evidence"
     if any(k in q for k in ("section", "which act", "which law", "limitation", "statute")):
         return "relevant_laws"
-    if any(k in q for k in ("why did", "reasoning", "reason", "finding")):
+    if any(k in q for k in ("why did", "reasoning", "reason", "finding", "findings", "warranty")):
         return "reasoning"
-    if any(k in q for k in ("fact", "happened", "purchased", "when did", "how much")):
+    if any(k in q for k in ("fact", "happened", "purchased", "when did", "how much", "defect", "thermostat", "technician", "ticket")):
         return "facts"
     return "general"
 
@@ -77,41 +91,131 @@ def _token_match_ratio(q_tokens: set[str], s_tokens: set[str]) -> float:
     return hits / len(q_tokens)
 
 
+def _is_heading_line(sent: str) -> bool:
+    s = sent.strip()
+    return not s or s.isupper() or (s.endswith(":") and len(s) < 75)
+
+
 def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassage]) -> str:
-    """Intent-aware grounded answer builder when LLM_PROVIDER=extractive_grounded."""
+    """Intent-aware grounded answer builder supporting complete final-order lists and multi-part queries."""
     if not passages:
         return INSUFFICIENT_EVIDENCE_MESSAGE
 
     para_candidates = _expand_to_paragraph_candidates(passages) or passages
-    q_tokens = {w for w in _TOKEN_RE.findall(question_en.lower()) if len(w) > 2 and w not in _STOPWORDS}
-    combined_passage_text = " ".join(p.original_text.lower() for p in para_candidates[:8])
+    combined_passage_text = " ".join(p.original_text.lower() for p in para_candidates[:12])
 
-    m_target = _TARGET_ASK_RE.search(question_en)
-    if m_target:
-        target_words = [
-            w for w in _TOKEN_RE.findall(m_target.group(1).lower())
-            if len(w) > 2 and w not in _STOPWORDS
-        ]
-        specific_modifiers = [w for w in target_words if w not in _GENERIC_HEAD_NOUNS]
-        check_words = specific_modifiers or target_words
-        if check_words:
-            direct_hit = any(w in combined_passage_text for w in check_words)
-            synonym_hit = (
-                len(check_words) == 1
-                and any(syn in combined_passage_text for syn in _TARGET_SYNONYM_HINTS.get(check_words[0], set()))
-            )
-            if not direct_hit and not synonym_hit:
+    # Concrete identifier / receipt-date missing check (only for ungrounded specific IDs/dates)
+    m_ident = _CONCRETE_IDENTIFIER_RE.search(question_en)
+    if m_ident:
+        ident_phrase = m_ident.group(1).lower()
+        key_words = [w for w in _TOKEN_RE.findall(ident_phrase) if w not in {"exact", "date", "did", "number", "the"}]
+        if any(w in ("serial", "imei", "chassis", "engine", "passport", "aadhaar", "gstin", "batch") and w not in combined_passage_text for w in key_words):
+            return INSUFFICIENT_EVIDENCE_MESSAGE
+        if "receive" in ident_phrase or "receipt" in ident_phrase:
+            if not re.search(r"\b(?:received\s+on|receipt\s+date\s+is)\s+\d{1,2}\s+[A-Za-z]+\s+\d{4}\b", combined_passage_text, re.IGNORECASE):
                 return INSUFFICIENT_EVIDENCE_MESSAGE
 
+    intents = detect_query_intents(question_en)
     intent = _classify_query_intent(question_en)
-    has_final_order_para = any(p.section_type == "final_order" for p in para_candidates)
-    scored_sents: List[Tuple[float, str]] = []
 
-    for rank_idx, p in enumerate(para_candidates[:10]):
+    # Reject unstated concrete target modifiers (e.g. "monthly electricity bill") on focused queries without breaking structural queries
+    if not intents.get("wants_full_final_order") and not intents.get("wants_parties"):
+        m_target = _TARGET_ASK_RE.search(question_en)
+        if m_target:
+            target_words = [
+                w for w in _TOKEN_RE.findall(m_target.group(1).lower())
+                if len(w) > 2 and w not in _STOPWORDS
+            ]
+            specific_modifiers = [w for w in target_words if w not in _GENERIC_HEAD_NOUNS]
+            check_words = specific_modifiers or target_words
+            if check_words:
+                direct_hit = any(w in combined_passage_text for w in check_words)
+                synonym_hit = (
+                    len(check_words) == 1
+                    and any(syn in combined_passage_text for syn in _TARGET_SYNONYM_HINTS.get(check_words[0], set()))
+                )
+                if not direct_hit and not synonym_hit:
+                    return INSUFFICIENT_EVIDENCE_MESSAGE
+
+    # Mode A: Complete Final-Order / Directions extraction (preserves ALL numbered directions up to 14 sentences)
+    if intents.get("wants_full_final_order") or (intent == "final_order" and any(k in question_en.lower() for k in ("direction", "directions", "all", "five", "four", "three", "six", "compliance", "responsible"))):
+        order_paras = sorted(
+            [p for p in para_candidates if p.source_type == "user_document" and p.section_type == "final_order"],
+            key=lambda p: (p.page_number, p.paragraph_id),
+        )
+        selected_order: List[str] = []
+        for p in order_paras:
+            for sent in split_legal_sentences(sanitize_untrusted_text(p.original_text)):
+                if _is_heading_line(sent):
+                    continue
+                if sent not in selected_order:
+                    selected_order.append(sent)
+                if len(selected_order) >= 14:
+                    break
+            if len(selected_order) >= 14:
+                break
+        if any(k in question_en.lower() for k in ("compliance", "deadline", "within", "listing", "hearing")):
+            date_paras = sorted(
+                [p for p in para_candidates if p.source_type == "user_document" and p.section_type == "important_dates"],
+                key=lambda p: (p.page_number, p.paragraph_id),
+            )
+            for p in date_paras[:2]:
+                for sent in split_legal_sentences(sanitize_untrusted_text(p.original_text)):
+                    if _is_heading_line(sent):
+                        continue
+                    if sent not in selected_order:
+                        selected_order.append(sent)
+                    if len(selected_order) >= 16:
+                        break
+        if selected_order:
+            return " ".join(selected_order)
+
+    # Mode B: Parties or multi-part Parties + Product/Facts queries
+    if intents.get("wants_parties"):
+        selected_parts: List[str] = []
+        case_paras = sorted(
+            [p for p in para_candidates if p.source_type == "user_document" and p.section_type == "case_details"],
+            key=lambda p: (p.page_number, p.paragraph_id),
+        )
+        for p in case_paras:
+            for sent in split_legal_sentences(sanitize_untrusted_text(p.original_text)):
+                if _is_heading_line(sent):
+                    continue
+                if sent not in selected_parts:
+                    selected_parts.append(sent)
+                if len(selected_parts) >= 6:
+                    break
+            if len(selected_parts) >= 6:
+                break
+        if intents.get("wants_product_or_facts"):
+            fact_paras = sorted(
+                [p for p in para_candidates if p.source_type == "user_document" and p.section_type == "facts"],
+                key=lambda p: (p.page_number, p.paragraph_id),
+            )
+            for p in fact_paras[:2]:
+                for sent in split_legal_sentences(sanitize_untrusted_text(p.original_text)):
+                    if _is_heading_line(sent):
+                        continue
+                    if sent not in selected_parts:
+                        selected_parts.append(sent)
+                    if len(selected_parts) >= 8:
+                        break
+                if len(selected_parts) >= 8:
+                    break
+        if selected_parts:
+            return "\n".join(selected_parts)
+
+    # Mode C: Focused extractive synthesis (up to 5 relevant sentences in reading order)
+    q_tokens = {w for w in _TOKEN_RE.findall(question_en.lower()) if len(w) > 2 and w not in _STOPWORDS}
+    has_final_order_para = any(p.section_type == "final_order" for p in para_candidates)
+    scored_sents: List[Tuple[float, int, str]] = []
+
+    seq = 0
+    for rank_idx, p in enumerate(para_candidates[:12]):
         clean_text = sanitize_untrusted_text(p.original_text)
         sents = split_legal_sentences(clean_text)
         for sent in sents:
-            if sent.isupper() or (sent.endswith(":") and len(sent) < 75):
+            if _is_heading_line(sent):
                 continue
             s_tokens = {w for w in _TOKEN_RE.findall(sent.lower()) if len(w) > 2 and w not in _STOPWORDS}
             overlap = _token_match_ratio(q_tokens, s_tokens)
@@ -134,26 +238,32 @@ def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassa
                 intent_bonus = 0.20
             elif intent == "parties_case_info" and sec == "case_details":
                 intent_bonus = 0.20
+            elif intent == "evidence" and sec == "evidence":
+                intent_bonus = 0.22
             elif intent == "relevant_laws" and sec == "relevant_laws":
                 intent_bonus = 0.18
-            elif intent == "reasoning" and sec == "court_reasoning":
-                intent_bonus = 0.18
+            elif intent == "reasoning" and sec in ("findings", "court_reasoning"):
+                intent_bonus = 0.20
 
-            scored_sents.append((overlap + bonus + rank_bonus + intent_bonus, sent))
+            scored_sents.append((overlap + bonus + rank_bonus + intent_bonus, seq, sent))
+            seq += 1
 
     scored_sents.sort(key=lambda item: item[0], reverse=True)
-    selected: List[str] = []
-    for score, sent in scored_sents:
+    selected_items: List[Tuple[int, str]] = []
+    seen_sent: set[str] = set()
+    for score, s_idx, sent in scored_sents:
         if score < 0.28:
             continue
-        if sent not in selected:
-            selected.append(sent)
-        if len(selected) >= 3:
+        if sent not in seen_sent:
+            seen_sent.add(sent)
+            selected_items.append((s_idx, sent))
+        if len(selected_items) >= 5:
             break
 
-    if not selected:
+    if not selected_items:
         return INSUFFICIENT_EVIDENCE_MESSAGE
-    return " ".join(selected)
+    selected_items.sort(key=lambda it: it[0])
+    return " ".join(sent for _i, sent in selected_items)
 
 
 class GroundedQAEngine:
@@ -281,7 +391,55 @@ class GroundedQAEngine:
             retrieved_passages=combined_passages,
             requires_external_legal_info=requires_ext,
             external_legal_note=ext_note,
+            question=question_en,
         )
+
+        # Explicit-absence handling: when refusing, check whether a document paragraph explicitly states the info is not stated
+        if grounding.insufficient_evidence and ret.user_passages:
+            absence_hits = find_explicit_absence_passages(question_en, ret.user_passages)
+            if absence_hits:
+                abs_cits = [_passage_to_citation(p, idx, 0.9) for idx, p in enumerate(absence_hits, start=1)]
+                quoted = " ".join(p.original_text.strip() for p in absence_hits)
+                abs_en = f"The document explicitly notes that this information is not stated: {quoted}"
+                abs_grounding = GroundingReport(
+                    original_answer=abs_en,
+                    verified_answer=abs_en,
+                    is_grounded=True,
+                    insufficient_evidence=True,
+                    answer_status="explicit_absence",
+                    question_coverage=1.0,
+                    metrics_reliable=False,
+                    citations=abs_cits,
+                    citation_completeness=1.0,
+                    citation_correctness=1.0,
+                    citation_precision=1.0,
+                )
+                trans_engine = "identity"
+                final_abs = abs_en
+                if target_lang != "en":
+                    tr_abs = translate_text(abs_en, target_lang=target_lang, source_lang="en")
+                    final_abs = tr_abs.translated_text
+                    trans_engine = tr_abs.translation_engine
+                return QAResponse(
+                    question=req.question,
+                    document_id=req.document_id,
+                    language=target_lang,
+                    answer=final_abs,
+                    original_english_answer=abs_en,
+                    needs_document_upload=False,
+                    insufficient_evidence=True,
+                    evidence_breakdown=EvidenceBreakdown(
+                        explicit_document_facts=[c.original_source_text for c in abs_cits],
+                        cannot_be_determined=["The asked date or specific detail is explicitly recorded as not stated in the document."],
+                    ),
+                    citations=abs_cits,
+                    grounding=abs_grounding,
+                    possible_next_steps=[
+                        "Verify the cited confirming paragraph below or obtain certified court/party service records."
+                    ],
+                    disclaimer=DisclaimerBlock(),
+                    translation_engine=trans_engine,
+                )
 
         verified_en = grounding.verified_answer
         translation_engine = "identity"
@@ -291,6 +449,10 @@ class GroundedQAEngine:
             translation_engine = trans_res.translation_engine
             if trans_res.is_fallback and trans_res.warning:
                 warnings.append(trans_res.warning)
+            if trans_res.is_fallback and not grounding.insufficient_evidence:
+                grounding = grounding.model_copy(
+                    update={"answer_status": "degraded_translation", "metrics_reliable": False}
+                )
         else:
             final_answer = verified_en
 

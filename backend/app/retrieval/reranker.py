@@ -46,7 +46,7 @@ class HeuristicCrossReranker(BaseReranker):
         q_lower = query.lower()
 
         asks_claimed = any(k in q_lower for k in ("relief claimed", "relief sought", "prayer", "prayed", "demanded", "claimed"))
-        asks_order = any(k in q_lower for k in ("order", "decide", "decision", "awarded", "directed", "pay", "refund", "compensation"))
+        asks_order = any(k in q_lower for k in ("order", "decide", "decision", "awarded", "directed", "direction", "directions", "pay", "refund", "reimburse", "compensation"))
 
         scored: List[RetrievedPassage] = []
         for p in passages:
@@ -59,17 +59,23 @@ class HeuristicCrossReranker(BaseReranker):
             elif asks_order:
                 if p.section_type == "final_order":
                     section_bonus += 0.25
+                    if re.search(r"(?:^|\n|\s)[1-9]\.\s+|\bdirected\s+to\s+(?:refund|pay|reimburse)\b", p.original_text, re.IGNORECASE):
+                        section_bonus += 0.18
                 elif p.section_type == "relief_claimed":
-                    section_bonus -= 0.10
+                    section_bonus -= 0.12
 
-            if any(k in q_lower for k in ("deadline", "date", "when", "before", "hearing")) and p.section_type in ("important_dates", "final_order"):
+            if any(k in q_lower for k in ("deadline", "date", "when", "before", "hearing", "listing", "receipt")) and p.section_type in ("important_dates", "final_order"):
                 section_bonus += 0.22
-            if any(k in q_lower for k in ("fact", "happened", "purchased", "deposit", "booking")) and p.section_type == "facts":
+            if any(k in q_lower for k in ("fact", "happened", "purchased", "deposit", "booking", "defect", "thermostat", "technician", "ticket")) and p.section_type == "facts":
                 section_bonus += 0.20
+            if any(k in q_lower for k in ("evidence", "exhibit")) and p.section_type == "evidence":
+                section_bonus += 0.24
+            if any(k in q_lower for k in ("finding", "findings", "warranty", "dispatch")) and p.section_type in ("findings", "court_reasoning"):
+                section_bonus += 0.22
             if any(k in q_lower for k in ("section", "act", "law", "limitation")) and p.section_type == "relevant_laws":
                 section_bonus += 0.22
-            if any(k in q_lower for k in ("who", "complainant", "petitioner", "respondent", "opposite party", "case no", "court")) and p.section_type == "case_details":
-                section_bonus += 0.18
+            if any(k in q_lower for k in ("who", "complainant", "petitioner", "respondent", "opposite party", "parties", "case no", "court")) and p.section_type == "case_details":
+                section_bonus += 0.22
 
             p_refs = {m.group(0).lower() for m in _LEGAL_REF_RE.finditer(p.original_text)}
             ref_bonus = 0.30 if (q_refs and (q_refs & p_refs)) else 0.0
