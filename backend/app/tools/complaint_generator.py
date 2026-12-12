@@ -1,10 +1,11 @@
-"""Template-based consumer complaint draft generator with user confirmation and DOCX/PDF export (Part 12)."""
+"""Template-based consumer complaint draft generator with context-aware extraction and DOCX/PDF export (Part 12)."""
 
 from __future__ import annotations
 
 import io
 import json
 import re
+import textwrap
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,22 +13,30 @@ from typing import Any, Dict, List, Optional
 
 from docx import Document as DocxDocument
 from reportlab.lib.pagesizes import A4
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 
+from app.ai_core.citation_grounder import split_legal_sentences
 from app.config import get_settings
 from app.schemas.complaint import (
     ComplaintDraft,
     ComplaintGenerateRequest,
     ExtractedComplaintFacts,
 )
-from app.schemas.document import ParsedDocument
+from app.schemas.document import LegalSectionType, ParsedDocument
 
 _AMOUNT_RE = re.compile(r"(?:Rs\.?|₹)\s*([\d,]+(?:\.\d+)?)", re.IGNORECASE)
+_MONTH_PAT = r"January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
 _DATE_RE = re.compile(
-    r"\b(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4})\b",
+    rf"\b(\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTH_PAT})\.?\s+\d{{4}}|\d{{1,2}}[./-]\d{{1,2}}[./-]\d{{4}}|\d{{4}}-\d{{2}}-\d{{2}})\b",
     re.IGNORECASE,
 )
-_INVOICE_RE = re.compile(r"\b(?:Invoice\s+No\.?|Receipt\s+No\.?)\s*([A-Za-z0-9\-/]+)", re.IGNORECASE)
+_INVOICE_RE = re.compile(r"\b(?:Invoice\s+No\.?|Receipt\s+No\.?|Bill\s+No\.?)\s*([A-Za-z0-9\-/]+)", re.IGNORECASE)
+
+_PURCHASE_HINT_RE = re.compile(r"\b(?:purchased|bought|booked|consideration|invoice|receipt|bill|price|paid\s+(?:Rs|₹|for))\b", re.IGNORECASE)
+_CAUSE_HINT_RE = re.compile(r"\b(?:failed|defect|defective|refused|cancelled|denied|dishonoured|cause\s+of\s+action|dispute|complaint\s+dated)\b", re.IGNORECASE)
+_AWARD_OR_CLAIM_HINT_RE = re.compile(r"\b(?:directed\s+to\s+refund|directed\s+to\s+pay|awarded|compensation\s+for\s+mental\s+agony|litigation\s+costs|punitive)\b", re.IGNORECASE)
 
 
 def load_complaint_templates(path: Optional[Path] = None) -> List[Dict[str, Any]]:
@@ -47,27 +56,79 @@ def extract_candidate_complaint_facts(
     parsed_doc: ParsedDocument,
     template_id: str = "consumer_dispute_cpa2019_s35",
 ) -> ExtractedComplaintFacts:
-    """Suggest candidate facts from an uploaded document (unconfirmed until user edits/confirms)."""
+    """Suggest candidate facts using section-role and sentence context (unconfirmed until user edits/confirms)."""
     tpl = get_template_by_id(template_id)
     full_text = "\n".join(p.original_text for p in parsed_doc.paragraphs)
     suggested: Dict[str, str] = {}
 
-    if m_amt := _AMOUNT_RE.search(full_text):
-        suggested["amount_paid_inr"] = m_amt.group(1)
     if m_inv := _INVOICE_RE.search(full_text):
         suggested["invoice_or_receipt_no"] = m_inv.group(1)
-    dates = [m.group(1) for m in _DATE_RE.finditer(full_text)]
-    if dates:
-        suggested["purchase_date"] = dates[0]
-        if len(dates) > 1:
-            suggested["cause_of_action_date"] = dates[1]
 
+    # Prioritize transaction/facts paragraphs over court award / relief_claimed paragraphs
+    fact_paras = [p for p in parsed_doc.paragraphs if p.section_type in (LegalSectionType.FACTS, LegalSectionType.UNKNOWN)]
+    other_paras = [p for p in parsed_doc.paragraphs if p.section_type not in (LegalSectionType.FACTS, LegalSectionType.UNKNOWN)]
+
+    # 1. Context-aware amount_paid_inr
+    for p in fact_paras + other_paras:
+        for sent in split_legal_sentences(p.original_text):
+            if _AWARD_OR_CLAIM_HINT_RE.search(sent):
+                continue
+            if _PURCHASE_HINT_RE.search(sent):
+                if m_amt := _AMOUNT_RE.search(sent):
+                    suggested["amount_paid_inr"] = m_amt.group(1)
+                    break
+        if "amount_paid_inr" in suggested:
+            break
+    if "amount_paid_inr" not in suggested:
+        if m_amt := _AMOUNT_RE.search(full_text):
+            suggested["amount_paid_inr"] = m_amt.group(1)
+
+    # 2. Context-aware purchase_date and cause_of_action_date
+    for p in fact_paras + other_paras:
+        if p.section_type in (LegalSectionType.FINAL_ORDER, LegalSectionType.IMPORTANT_DATES):
+            continue
+        for sent in split_legal_sentences(p.original_text):
+            m_dt = _DATE_RE.search(sent)
+            if not m_dt:
+                continue
+            if _PURCHASE_HINT_RE.search(sent) and "purchase_date" not in suggested:
+                suggested["purchase_date"] = m_dt.group(1)
+            elif _CAUSE_HINT_RE.search(sent) and "cause_of_action_date" not in suggested:
+                suggested["cause_of_action_date"] = m_dt.group(1)
+
+    if "purchase_date" not in suggested or "cause_of_action_date" not in suggested:
+        fallback_dates = [m.group(1) for m in _DATE_RE.finditer(full_text)]
+        if fallback_dates and "purchase_date" not in suggested:
+            suggested["purchase_date"] = fallback_dates[0]
+        if len(fallback_dates) > 1 and "cause_of_action_date" not in suggested:
+            suggested["cause_of_action_date"] = fallback_dates[1]
+
+    # 3. Generalized Indian party extraction
     for para in parsed_doc.paragraphs:
-        txt = para.original_text
+        txt = para.original_text.strip()
         if "... Complainant" in txt and "complainant_name" not in suggested:
             suggested["complainant_name"] = txt.split("... Complainant")[0].strip().split(",")[0]
+        elif (m := re.search(r"^(?:Complainant|Petitioner|Appellant)\s*[:\-]\s*([^,\n]+)", txt, re.IGNORECASE)) and "complainant_name" not in suggested:
+            suggested["complainant_name"] = m.group(1).strip()
+
         if "... Opposite Party" in txt and "opposite_party_name" not in suggested:
-            suggested["opposite_party_name"] = txt.split("... Opposite Party")[0].strip().split(",")[0]
+            part = txt.split("VERSUS")[-1] if "VERSUS" in txt else txt
+            suggested["opposite_party_name"] = part.split("... Opposite Party")[0].strip().split(",")[0]
+        elif (m := re.search(r"^(?:Opposite\s+Party|Respondent|Defendant)\s*[:\-]\s*([^,\n]+)", txt, re.IGNORECASE)) and "opposite_party_name" not in suggested:
+            suggested["opposite_party_name"] = m.group(1).strip()
+
+        if any(sep in txt.lower() for sep in (" vs. ", " vs ", " versus ", " v. ")):
+            vs_match = re.search(
+                r"(?:^|[,:\n]\s*)([A-Z][A-Za-z.]+(?:\s+[A-Z][A-Za-z.]+){0,5})\s+(?:versus|vs\.?|v\.)\s+([A-Z][A-Za-z0-9.,&\s]{2,60}?)(?:\s*\.\.\.|$)",
+                txt,
+            )
+            if vs_match:
+                cand_comp = re.sub(r"\s+", " ", vs_match.group(1)).strip(" ,")
+                cand_opp = re.sub(r"\s+", " ", vs_match.group(2)).strip(" ,")
+                if cand_comp and "complainant_name" not in suggested:
+                    suggested["complainant_name"] = cand_comp
+                if cand_opp and "opposite_party_name" not in suggested:
+                    suggested["opposite_party_name"] = cand_opp
 
     missing = [f for f in tpl["required_fields"] if not suggested.get(f)]
     return ExtractedComplaintFacts(
@@ -188,22 +249,43 @@ def export_draft_to_docx(draft: ComplaintDraft) -> bytes:
     return buf.getvalue()
 
 
+def _resolve_unicode_pdf_font() -> tuple[str, bool]:
+    candidates = [
+        ("NyayaUnicode", Path("C:/Windows/Fonts/Nirmala.ttf")),
+        ("NyayaUnicode", Path("C:/Windows/Fonts/arial.ttf")),
+        ("NyayaUnicode", Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")),
+    ]
+    for font_name, font_path in candidates:
+        if font_path.exists():
+            try:
+                if font_name not in pdfmetrics.getRegisteredFontNames():
+                    pdfmetrics.registerFont(TTFont(font_name, str(font_path)))
+                return font_name, True
+            except Exception:
+                continue
+    return "Helvetica", False
+
+
 def export_draft_to_pdf(draft: ComplaintDraft) -> bytes:
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
-    width, height = A4
+    _width, height = A4
     y = height - 50
-    c.setFont("Helvetica-Bold", 11)
-    c.drawString(45, y, draft.title[:90])
+    font_name, has_unicode = _resolve_unicode_pdf_font()
+
+    c.setFont(font_name if has_unicode else "Helvetica-Bold", 11)
+    title_str = draft.title if has_unicode else draft.title.replace("₹", "Rs. ")
+    c.drawString(45, y, title_str[:88])
     y -= 22
-    c.setFont("Helvetica", 9.5)
+    c.setFont(font_name, 9.5)
 
     for raw_line in draft.draft_text.splitlines():
-        wrapped_segments = [raw_line[i : i + 92] for i in range(0, max(1, len(raw_line)), 92)]
+        safe_line = raw_line if has_unicode else raw_line.replace("₹", "Rs. ").encode("latin-1", "replace").decode("latin-1")
+        wrapped_segments = textwrap.wrap(safe_line, width=90) or [""]
         for seg in wrapped_segments:
             if y < 50:
                 c.showPage()
-                c.setFont("Helvetica", 9.5)
+                c.setFont(font_name, 9.5)
                 y = height - 50
             c.drawString(45, y, seg)
             y -= 13

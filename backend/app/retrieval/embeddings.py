@@ -3,19 +3,23 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import math
 import re
 from abc import ABC, abstractmethod
-from typing import List
+from typing import List, Optional
 
 from app.config import get_settings
 
-_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u097F\u0B80-\u0BFF]+")
+_emb_logger = logging.getLogger("vernacular_legal_aid.embeddings")
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u0D7F]+")
 
 
 class BaseEmbeddingProvider(ABC):
     dimension: int
     provider_name: str
+    is_degraded: bool = False
+    degraded_reason: Optional[str] = None
 
     @abstractmethod
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
@@ -31,6 +35,10 @@ class LocalLightweightEmbeddingProvider(BaseEmbeddingProvider):
 
     dimension = 768
     provider_name = "local_lightweight_768d"
+
+    def __init__(self, degraded_reason: Optional[str] = None) -> None:
+        self.is_degraded = degraded_reason is not None
+        self.degraded_reason = degraded_reason
 
     def _embed_one(self, text: str) -> List[float]:
         vec = [0.0] * self.dimension
@@ -73,6 +81,8 @@ class SentenceTransformerEmbeddingProvider(BaseEmbeddingProvider):
 
         self.model_name = model_name
         self.provider_name = model_name
+        self.is_degraded = False
+        self.degraded_reason = None
         self._model = SentenceTransformer(model_name, device="cpu")
         self.dimension = int(self._model.get_sentence_embedding_dimension() or 768)
 
@@ -90,18 +100,27 @@ class SentenceTransformerEmbeddingProvider(BaseEmbeddingProvider):
 _CACHED_PROVIDER: BaseEmbeddingProvider | None = None
 
 
+def reset_embedding_provider_cache() -> None:
+    global _CACHED_PROVIDER
+    _CACHED_PROVIDER = None
+
+
 def get_embedding_provider() -> BaseEmbeddingProvider:
     global _CACHED_PROVIDER
     if _CACHED_PROVIDER is not None:
         return _CACHED_PROVIDER
 
     settings = get_settings()
-    if settings.embedding_provider == "sentence_transformers":
+    if settings.embedding_provider.strip().lower() == "sentence_transformers":
         try:
             _CACHED_PROVIDER = SentenceTransformerEmbeddingProvider(settings.embedding_model)
             return _CACHED_PROVIDER
-        except Exception:
-            _CACHED_PROVIDER = LocalLightweightEmbeddingProvider()
+        except Exception as exc:
+            reason = f"sentence_transformers ({settings.embedding_model}) failed to load: {type(exc).__name__}"
+            _emb_logger.warning("embedding_provider_degraded reason=%s", reason)
+            if settings.strict_provider_errors:
+                raise RuntimeError(reason) from exc
+            _CACHED_PROVIDER = LocalLightweightEmbeddingProvider(degraded_reason=reason)
             return _CACHED_PROVIDER
 
     _CACHED_PROVIDER = LocalLightweightEmbeddingProvider()

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import React, { useEffect, useState } from "react";
+import { api } from "@/lib/api";
 import { useAppContext } from "@/lib/context";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { DisclaimerBanner } from "./DisclaimerBanner";
@@ -43,6 +44,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { language, setLanguage, activeDocId, setActiveDocId, documents, sessionReady } = useAppContext();
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [backendStatus, setBackendStatus] = useState<"checking" | "online" | "offline">("checking");
+
+  useEffect(() => {
+    api
+      .getHealth()
+      .then(() => setBackendStatus("online"))
+      .catch(() => setBackendStatus("offline"));
+  }, []);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -204,6 +213,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             }`}
           >
             {isSupabaseConfigured ? "Connected" : "Local"}
+          </span>
+        </div>
+        <div className="flex items-center justify-between">
+          <span>Analysis API</span>
+          <span
+            className={`font-semibold ${
+              backendStatus === "online"
+                ? "text-[var(--status-verified)]"
+                : backendStatus === "offline"
+                ? "text-[var(--status-caution)]"
+                : "text-[var(--ink-muted)]"
+            }`}
+          >
+            {backendStatus === "online" ? "Connected" : backendStatus === "offline" ? "Preview Only" : "Checking"}
           </span>
         </div>
       </div>

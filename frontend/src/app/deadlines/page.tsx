@@ -24,15 +24,23 @@ export default function DeadlinesPage() {
   const [confirmedBox, setConfirmedBox] = useState(false);
 
   useEffect(() => {
-    if (activeDocId) setSelectedDoc(activeDocId);
+    if (activeDocId && activeDocId !== selectedDoc) {
+      setSelectedDoc(activeDocId);
+    }
   }, [activeDocId]);
 
   useEffect(() => {
+    setItems([]);
+    setConfirmTarget(null);
+    setError(null);
+    setSaveSuccess(null);
     if (selectedDoc && selectedDoc !== SAMPLE_DOC_ID) {
       api
         .listReminders(selectedDoc)
         .then(setReminders)
         .catch(() => setReminders([]));
+    } else {
+      setReminders([]);
     }
   }, [selectedDoc]);
 

@@ -44,8 +44,18 @@ export default function ComplaintsPage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (activeDocId) setSelectedDoc(activeDocId);
+    if (activeDocId && activeDocId !== selectedDoc) {
+      setSelectedDoc(activeDocId);
+    }
   }, [activeDocId]);
+
+  useEffect(() => {
+    setDraft(null);
+    setEditableText("");
+    setStatusMsg(null);
+    setError(null);
+    setConfirmed(false);
+  }, [selectedDoc]);
 
   const requiredFields = FIELD_DEFS.filter((f) => f.required);
   const filledRequiredCount = requiredFields.filter((f) => (fields[f.key] || "").trim().length > 0).length;

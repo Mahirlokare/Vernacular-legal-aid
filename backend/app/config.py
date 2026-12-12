@@ -21,10 +21,26 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     app_secret_key: str = "dev-secret-key-change-in-production"
+    session_token_ttl_hours: int = 24
+    strict_provider_errors: bool = False
     max_upload_mb: int = 15
     data_retention_hours: int = 24
     allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     rate_limit_per_minute: int = 60
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env.strip().lower() == "production"
+
+    def validate_runtime_security(self) -> None:
+        """Fail closed in production if an insecure default secret key is configured."""
+        if self.is_production and (
+            self.app_secret_key == "dev-secret-key-change-in-production"
+            or len(self.app_secret_key.strip()) < 24
+        ):
+            raise RuntimeError(
+                "Insecure APP_SECRET_KEY in production. Set a strong secret (>=24 characters) in environment."
+            )
 
     storage_dir: Path = PROJECT_ROOT / "data" / "storage"
     external_sources_dir: Path = PROJECT_ROOT / "data" / "external_sources"

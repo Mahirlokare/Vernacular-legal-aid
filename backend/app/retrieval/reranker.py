@@ -1,20 +1,27 @@
-"""Reranker implementations and before/after ranking comparison."""
+"""Reranker implementations (cached CrossEncoder and section-aware Heuristic) and comparison."""
 
 from __future__ import annotations
 
+import logging
 import re
 from abc import ABC, abstractmethod
-from typing import List, Set
+from typing import Any, Dict, List, Set
 
 from app.config import get_settings
 from app.schemas.retrieval import RerankComparison, RetrievedPassage
 
-_WORD_RE = re.compile(r"[a-zA-Z0-9]+")
-_LEGAL_REF_RE = re.compile(r"\b(?:Section\s+\d+(?:\([0-9A-Za-z]+\))?|Article\s+\d+|Rs\.?\s*[\d,]+)\b", re.IGNORECASE)
+_rerank_logger = logging.getLogger("vernacular_legal_aid.reranker")
+_WORD_RE = re.compile(r"[a-zA-Z0-9\u0900-\u0D7F]+")
+_LEGAL_REF_RE = re.compile(
+    r"\b(?:Section\s+\d+(?:\([0-9A-Za-z]+\))?|Article\s+\d+|Rs\.?\s*[\d,]+|₹\s*[\d,]+)\b",
+    re.IGNORECASE,
+)
+
+_CROSS_ENCODER_CACHE: Dict[str, Any] = {}
 
 
 def _tokens(text: str) -> Set[str]:
-    return {w for w in _WORD_RE.findall(text.lower()) if len(w) > 2}
+    return {w for w in _WORD_RE.findall((text or "").lower()) if len(w) > 1}
 
 
 class BaseReranker(ABC):
@@ -26,7 +33,7 @@ class BaseReranker(ABC):
 
 
 class HeuristicCrossReranker(BaseReranker):
-    """Deterministic CPU-friendly passage reranker combining query coverage, exact phrases, and legal refs."""
+    """Deterministic CPU-friendly passage reranker distinguishing court orders from complainant demands."""
 
     name = "heuristic_cross_reranker"
 
@@ -38,21 +45,31 @@ class HeuristicCrossReranker(BaseReranker):
         q_refs = {m.group(0).lower() for m in _LEGAL_REF_RE.finditer(query)}
         q_lower = query.lower()
 
+        asks_claimed = any(k in q_lower for k in ("relief claimed", "relief sought", "prayer", "prayed", "demanded", "claimed"))
+        asks_order = any(k in q_lower for k in ("order", "decide", "decision", "awarded", "directed", "pay", "refund", "compensation"))
+
         scored: List[RetrievedPassage] = []
         for p in passages:
             p_tokens = _tokens(p.original_text)
             overlap = len(q_tokens & p_tokens) / max(1, len(q_tokens))
 
-            # Intent-aware section bonuses
             section_bonus = 0.0
-            if any(k in q_lower for k in ("order", "decide", "decision", "pay", "refund", "compensation")) and p.section_type == "final_order":
+            if asks_claimed and p.section_type == "relief_claimed":
                 section_bonus += 0.25
+            elif asks_order:
+                if p.section_type == "final_order":
+                    section_bonus += 0.25
+                elif p.section_type == "relief_claimed":
+                    section_bonus -= 0.10
+
             if any(k in q_lower for k in ("deadline", "date", "when", "before", "hearing")) and p.section_type in ("important_dates", "final_order"):
                 section_bonus += 0.22
-            if any(k in q_lower for k in ("fact", "happened", "purchased", "deposit")) and p.section_type == "facts":
+            if any(k in q_lower for k in ("fact", "happened", "purchased", "deposit", "booking")) and p.section_type == "facts":
                 section_bonus += 0.20
             if any(k in q_lower for k in ("section", "act", "law", "limitation")) and p.section_type == "relevant_laws":
                 section_bonus += 0.22
+            if any(k in q_lower for k in ("who", "complainant", "petitioner", "respondent", "opposite party", "case no", "court")) and p.section_type == "case_details":
+                section_bonus += 0.18
 
             p_refs = {m.group(0).lower() for m in _LEGAL_REF_RE.finditer(p.original_text)}
             ref_bonus = 0.30 if (q_refs and (q_refs & p_refs)) else 0.0
@@ -65,18 +82,25 @@ class HeuristicCrossReranker(BaseReranker):
 
 
 class CrossEncoderReranker(BaseReranker):
-    """SentenceTransformers CrossEncoder reranker with heuristic fallback if unavailable."""
+    """Cached SentenceTransformers CrossEncoder reranker with heuristic fallback if unavailable."""
 
     def __init__(self, model_name: str = "cross-encoder/ms-marco-MiniLM-L-6-v2") -> None:
         self.name = model_name
         self._fallback = HeuristicCrossReranker()
-        self._model = None
-        try:
-            from sentence_transformers import CrossEncoder
+        self.is_degraded = False
+        self._model = _CROSS_ENCODER_CACHE.get(model_name)
+        if self._model is None:
+            try:
+                from sentence_transformers import CrossEncoder
 
-            self._model = CrossEncoder(model_name, device="cpu")
-        except Exception:
-            self._model = None
+                self._model = CrossEncoder(model_name, device="cpu")
+                _CROSS_ENCODER_CACHE[model_name] = self._model
+            except Exception as exc:
+                self._model = None
+                self.is_degraded = True
+                _rerank_logger.warning("cross_encoder_degraded model=%s error=%s", model_name, type(exc).__name__)
+                if get_settings().strict_provider_errors:
+                    raise RuntimeError(f"Failed to load CrossEncoder '{model_name}': {type(exc).__name__}") from exc
 
     def rerank(self, query: str, passages: List[RetrievedPassage], top_k: int = 5) -> List[RetrievedPassage]:
         if not passages:
@@ -111,6 +135,6 @@ def compare_before_after(
 
 def get_reranker() -> BaseReranker:
     settings = get_settings()
-    if settings.reranker_provider == "cross_encoder":
+    if settings.reranker_provider.strip().lower() == "cross_encoder":
         return CrossEncoderReranker(settings.reranker_model)
     return HeuristicCrossReranker()

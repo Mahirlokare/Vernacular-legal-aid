@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { CitationCard } from "@/components/CitationCard";
 import { EmptyState, InlineAlert, LoadingSkeleton } from "@/components/Feedback";
 import { DocumentIcon, DownloadIcon, QuoteIcon } from "@/components/Icons";
@@ -9,26 +10,25 @@ import { api, StructuredSummary } from "@/lib/api";
 import { useAppContext } from "@/lib/context";
 import { SAMPLE_DOC_ID } from "@/lib/sampleFixture";
 
-export default function SummaryPage() {
+function SummaryContent() {
+  const searchParams = useSearchParams();
   const { language, activeDocId, setActiveDocId } = useAppContext();
-  const [docId, setDocId] = useState<string>("");
+  const qId = searchParams.get("id");
+  const docId = qId || activeDocId || SAMPLE_DOC_ID;
   const [summary, setSummary] = useState<StructuredSummary | null>(null);
   const [showOriginal, setShowOriginal] = useState<boolean>(false);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const sp = new URLSearchParams(window.location.search);
-      const qId = sp.get("id");
-      const target = qId || activeDocId || SAMPLE_DOC_ID;
-      setDocId(target);
-      if (qId && qId !== SAMPLE_DOC_ID) setActiveDocId(qId);
+    if (qId && qId !== SAMPLE_DOC_ID && qId !== activeDocId) {
+      setActiveDocId(qId);
     }
-  }, [activeDocId, setActiveDocId]);
+  }, [qId, activeDocId, setActiveDocId]);
 
   useEffect(() => {
     if (!docId) return;
+    setSummary(null);
     setLoading(true);
     setError(null);
     api
@@ -210,5 +210,13 @@ export default function SummaryPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function SummaryPage() {
+  return (
+    <Suspense fallback={<LoadingSkeleton rows={4} />}>
+      <SummaryContent />
+    </Suspense>
   );
 }

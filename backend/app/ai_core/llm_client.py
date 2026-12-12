@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import re
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from langchain_core.prompts import ChatPromptTemplate
 
 from app.config import get_settings
 from app.schemas.retrieval import RetrievedPassage
+
+_llm_logger = logging.getLogger("vernacular_legal_aid.llm")
 
 MAX_CONTEXT_CHARS = 12000
 
@@ -57,10 +60,19 @@ class LLMClient:
 
     def __init__(self) -> None:
         self.settings = get_settings()
+        self.last_error: Optional[str] = None
+
+    def is_llm_configured(self) -> bool:
+        provider = self.settings.llm_provider.strip().lower()
+        if provider == "gemini":
+            return bool(self.settings.gemini_api_key.strip())
+        if provider == "openai":
+            return bool(self.settings.openai_api_key.strip() or self.settings.openai_base_url.strip())
+        return False
 
     def _get_langchain_model(self):
-        provider = self.settings.llm_provider.lower()
-        if provider == "gemini" and self.settings.gemini_api_key:
+        provider = self.settings.llm_provider.strip().lower()
+        if provider == "gemini" and self.settings.gemini_api_key.strip():
             from langchain_google_genai import ChatGoogleGenerativeAI
 
             return ChatGoogleGenerativeAI(
@@ -68,7 +80,7 @@ class LLMClient:
                 google_api_key=self.settings.gemini_api_key,
                 temperature=0.1,
             )
-        if provider == "openai" and (self.settings.openai_api_key or self.settings.openai_base_url):
+        if provider == "openai" and (self.settings.openai_api_key.strip() or self.settings.openai_base_url.strip()):
             from langchain_openai import ChatOpenAI
 
             kwargs = {
@@ -81,14 +93,38 @@ class LLMClient:
             return ChatOpenAI(**kwargs)
         return None
 
-    def invoke_prompt(self, prompt: ChatPromptTemplate, variables: dict) -> Tuple[str, str]:
-        """Run a LangChain prompt if an external/local LLM is configured; return (text, engine_name)."""
+    def invoke_prompt_safe(
+        self, prompt: ChatPromptTemplate, variables: dict
+    ) -> Tuple[str, str, Optional[str]]:
+        """Invoke configured LLM cleanly; returns (text, engine_name, error_message)."""
+        self.last_error = None
+        provider = self.settings.llm_provider.strip().lower()
         model = self._get_langchain_model()
         if model is None:
-            return "", "extractive_grounded"
-        chain = prompt | model
-        response = chain.invoke(variables)
-        content = getattr(response, "content", str(response))
-        if isinstance(content, list):
-            content = " ".join(str(part) for part in content)
-        return str(content).strip(), self.settings.llm_provider
+            if provider in {"gemini", "openai"}:
+                msg = f"LLM_PROVIDER={provider} is configured without valid credentials/endpoint."
+                self.last_error = msg
+                if self.settings.strict_provider_errors:
+                    raise RuntimeError(msg)
+                return "", f"extractive_grounded (degraded: {provider}_unconfigured)", msg
+            return "", "extractive_grounded", None
+
+        try:
+            chain = prompt | model
+            response = chain.invoke(variables)
+            content = getattr(response, "content", str(response))
+            if isinstance(content, list):
+                content = " ".join(str(part) for part in content)
+            return str(content).strip(), provider, None
+        except Exception as exc:
+            err_msg = f"Configured LLM provider '{provider}' failed ({type(exc).__name__})."
+            self.last_error = err_msg
+            _llm_logger.warning("llm_invocation_failed provider=%s error_type=%s", provider, type(exc).__name__)
+            if self.settings.strict_provider_errors:
+                raise RuntimeError(err_msg) from exc
+            return "", f"extractive_grounded (degraded: {type(exc).__name__})", err_msg
+
+    def invoke_prompt(self, prompt: ChatPromptTemplate, variables: dict) -> Tuple[str, str]:
+        """Run a LangChain prompt if an external/local LLM is configured; return (text, engine_name)."""
+        text, engine, _err = self.invoke_prompt_safe(prompt, variables)
+        return text, engine

@@ -8,6 +8,7 @@ from typing import List, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Response, UploadFile, status
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 from app.ai_core.summarizer import summarize_parsed_document
 from app.config import get_settings
@@ -30,6 +31,8 @@ class DocumentUploadResponse(BaseModel):
     status: ProcessingStatus
     page_count: int = 0
     ocr_pages: List[int] = []
+    failed_pages: List[int] = []
+    warnings: List[str] = []
     message: str
 
 
@@ -39,6 +42,8 @@ class DocumentStatusResponse(BaseModel):
     status: ProcessingStatus
     page_count: int
     ocr_pages: List[int]
+    failed_pages: List[int] = []
+    warnings: List[str] = []
     error_message: Optional[str] = None
     created_at: str
 
@@ -68,6 +73,8 @@ def _process_uploaded_pdf(
                 status=ProcessingStatus.FAILED,
                 page_count=parsed.page_count,
                 ocr_pages=parsed.ocr_pages,
+                failed_pages=parsed.failed_pages,
+                warnings=parsed.warnings,
                 error_message=err_msg,
             )
             return
@@ -79,6 +86,8 @@ def _process_uploaded_pdf(
             status=ProcessingStatus.READY,
             page_count=parsed.page_count,
             ocr_pages=parsed.ocr_pages,
+            failed_pages=parsed.failed_pages,
+            warnings=parsed.warnings,
             error_message=None,
         )
     except Exception as exc:
@@ -136,17 +145,13 @@ async def upload_document(
             message="Document accepted for background processing. Poll /status for completion.",
         )
 
-    _process_uploaded_pdf(content, safe_name, doc_id, owner_id, raw_path, json_path)
+    await run_in_threadpool(_process_uploaded_pdf, content, safe_name, doc_id, owner_id, raw_path, json_path)
     rec = storage.get_document(doc_id)
     assert rec is not None
     if rec["status"] == ProcessingStatus.FAILED.value:
-        return DocumentUploadResponse(
-            document_id=doc_id,
-            filename=safe_name,
-            status=ProcessingStatus.FAILED,
-            page_count=rec["page_count"],
-            ocr_pages=rec["ocr_pages"],
-            message=rec["error_message"] or "Document extraction failed.",
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=rec["error_message"] or "No usable text could be extracted from this PDF document.",
         )
 
     return DocumentUploadResponse(
@@ -155,6 +160,8 @@ async def upload_document(
         status=ProcessingStatus.READY,
         page_count=rec["page_count"],
         ocr_pages=rec["ocr_pages"],
+        failed_pages=rec.get("failed_pages", []),
+        warnings=rec.get("warnings", []),
         message="Document parsed, structure-chunked, and indexed successfully.",
     )
 
@@ -170,6 +177,8 @@ async def list_my_documents(owner_id: str = Depends(get_current_owner)) -> List[
             status=ProcessingStatus(r["status"]),
             page_count=r["page_count"],
             ocr_pages=r["ocr_pages"],
+            failed_pages=r.get("failed_pages", []),
+            warnings=r.get("warnings", []),
             error_message=r.get("error_message"),
             created_at=r["created_at"],
         )
@@ -190,6 +199,8 @@ async def get_document_status(document_id: str, owner_id: str = Depends(get_curr
         status=ProcessingStatus(rec["status"]),
         page_count=rec["page_count"],
         ocr_pages=rec["ocr_pages"],
+        failed_pages=rec.get("failed_pages", []),
+        warnings=rec.get("warnings", []),
         error_message=rec.get("error_message"),
         created_at=rec["created_at"],
     )

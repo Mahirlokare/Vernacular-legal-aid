@@ -73,7 +73,7 @@ def run_evaluation(output_path: Path | None = None) -> Dict[str, Any]:
         doc_id = doc_entry["document_id"]
         pdf_path = PROJECT_ROOT / doc_entry["file_path"]
         parsed = parse_pdf_document(pdf_path.read_bytes(), pdf_path.name, doc_id)
-        chunks = chunk_parsed_document(parsed, max_chunk_chars=500, overlap_paragraphs=0)
+        chunks = chunk_parsed_document(parsed, max_chunk_chars=1200, overlap_paragraphs=1)
         store.index_user_chunks(chunks, owner_id=owner_id)
 
         # 1. Summarization evaluation
@@ -116,23 +116,30 @@ def run_evaluation(output_path: Path | None = None) -> Dict[str, Any]:
                 }
             )
 
+            def _expand_para_ids(passages_list) -> List[str]:
+                seen = []
+                for p_item in passages_list:
+                    spans = getattr(p_item, "paragraph_spans", None) or [{"paragraph_id": p_item.paragraph_id}]
+                    for sp in spans:
+                        pid = sp["paragraph_id"]
+                        if pid not in seen:
+                            seen.append(pid)
+                return seen
+
             if qa["question_type"] == "document_grounded" and qa["language"] == "en" and relevant_para_ids:
                 corpus = store.fetch_user_passages(owner_id=owner_id, document_ids=[doc_id])
                 bm25_scores = retriever._bm25_rank(qa["question"], corpus)
-                kw_ranked = [
-                    p.paragraph_id
-                    for p in sorted(corpus, key=lambda x: bm25_scores.get(x.chunk_id, 0.0), reverse=True)
-                ]
+                kw_ranked = _expand_para_ids(sorted(corpus, key=lambda x: bm25_scores.get(x.chunk_id, 0.0), reverse=True))
                 sem_hits = store.search_semantic("user_documents", qa["question"], limit=10, owner_id=owner_id, document_ids=[doc_id])
-                sem_ranked = [p.paragraph_id for p in sem_hits]
+                sem_ranked = _expand_para_ids(sem_hits)
                 ret = retriever.retrieve(
                     RetrievalQuery(query=qa["question"], owner_id=owner_id, document_ids=[doc_id], include_external_sources=False, top_k=5)
                 )
-                hybrid_ranked = [
-                    next((p.paragraph_id for p in corpus if p.chunk_id == cid), "")
-                    for cid in (ret.comparison.before_rerank_ids if ret.comparison else [])
-                ]
-                reranked_ids = [p.paragraph_id for p in ret.user_passages]
+                corpus_by_cid = {p.chunk_id: p for p in corpus}
+                hybrid_ranked = _expand_para_ids(
+                    [corpus_by_cid[cid] for cid in (ret.comparison.before_rerank_ids if ret.comparison else []) if cid in corpus_by_cid]
+                )
+                reranked_ids = _expand_para_ids(ret.user_passages)
 
                 retrieval_ablation["keyword_only"].append(compute_retrieval_metrics(kw_ranked, relevant_para_ids, k=3))
                 retrieval_ablation["semantic_only"].append(compute_retrieval_metrics(sem_ranked, relevant_para_ids, k=3))

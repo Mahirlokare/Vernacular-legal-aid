@@ -1,14 +1,15 @@
 """Evidence and citation-grounding checker (Part 9).
 
-Verifies every factual claim against retrieved source passages, distinguishes
-citation completeness, correctness, and precision, strips unsupported claims,
-and refuses gracefully when evidence is missing.
+Verifies every factual claim against individual source paragraphs inside retrieved
+passages, enforces strict numeric/entity/polarity verification, distinguishes
+citation completeness, correctness, and non-tautological precision, strips
+unsupported claims, and refuses gracefully when evidence is missing.
 """
 
 from __future__ import annotations
 
 import re
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from app.ai_core.llm_client import sanitize_untrusted_text
 from app.schemas.citation import (
@@ -24,13 +25,28 @@ INSUFFICIENT_EVIDENCE_MESSAGE = (
 )
 
 _ABBREV_RE = re.compile(
-    r"\b(?:Rs|Pvt|Ltd|No|Nos|Sec|Art|Mr|Mrs|Ms|Dr|vs|v|St|Co|Hon)\.",
+    r"\b(?:Rs|Pvt|Ltd|No|Nos|Sec|Art|Mr|Mrs|Ms|Dr|vs|v|St|Co|Hon|Smt|Shri)\.",
     re.IGNORECASE,
 )
 _LIST_ITEM_RE = re.compile(r"(^|\s)(\d{1,2})\.\s+")
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9])")
-_TOKEN_RE = re.compile(r"[a-zA-Z0-9]+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?।])\s+(?=[A-Z0-9\u0900-\u0D7F])")
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u0D7F]+")
 _NUMBER_RE = re.compile(r"\b\d+(?:[.,]\d+)?%?\b")
+_CURRENCY_NUM_RE = re.compile(r"(?:Rs\.?|₹)\s*([\d,]+(?:\.\d+)?)", re.IGNORECASE)
+_SECTION_NUM_RE = re.compile(r"\b(?:Section|Sec\.|Article|Art\.|Rule)\s+(\d+(?:\([0-9A-Za-z]+\))*)", re.IGNORECASE)
+
+_OUTCOME_ALLOWED_RE = re.compile(
+    r"\b(?:complaint\s+is\s+(?:partly\s+)?allowed|petition\s+is\s+(?:partly\s+)?allowed|"
+    r"appeal\s+is\s+allowed|claim\s+is\s+decreed|is\s+directed\s+to\s+pay|directed\s+to\s+refund)\b",
+    re.IGNORECASE,
+)
+_OUTCOME_REJECTED_RE = re.compile(
+    r"\b(?:complaint\s+is\s+dismissed|petition\s+is\s+dismissed|appeal\s+is\s+dismissed|"
+    r"claim\s+is\s+rejected|dismissed\s+with\s+costs|no\s+deficiency\s+(?:is\s+)?(?:established|proved)|"
+    r"not\s+entitled\s+to\s+any\s+(?:relief|compensation|refund))\b",
+    re.IGNORECASE,
+)
+
 _STOPWORDS = {
     "the", "and", "for", "with", "that", "this", "from", "was", "were", "are",
     "have", "has", "had", "under", "into", "been", "being", "their", "there",
@@ -39,11 +55,19 @@ _STOPWORDS = {
 
 
 def _content_tokens(text: str) -> set[str]:
-    return {w for w in _TOKEN_RE.findall(text.lower()) if len(w) > 2 and w not in _STOPWORDS}
+    return {w for w in _TOKEN_RE.findall((text or "").lower()) if len(w) > 2 and w not in _STOPWORDS}
 
 
 def _numbers(text: str) -> set[str]:
-    return {n.replace(",", "") for n in _NUMBER_RE.findall(text)}
+    return {n.replace(",", "") for n in _NUMBER_RE.findall(text or "")}
+
+
+def _currency_numbers(text: str) -> set[str]:
+    return {m.group(1).replace(",", "") for m in _CURRENCY_NUM_RE.finditer(text or "")}
+
+
+def _section_refs(text: str) -> set[str]:
+    return {m.group(1).lower() for m in _SECTION_NUM_RE.finditer(text or "")}
 
 
 def split_legal_sentences(text: str) -> List[str]:
@@ -69,22 +93,85 @@ def split_into_claims(answer_text: str) -> List[str]:
     return split_legal_sentences(answer_text)
 
 
+def _expand_to_paragraph_candidates(passages: List[RetrievedPassage]) -> List[RetrievedPassage]:
+    """Expand multi-paragraph chunks into paragraph-level provenance units."""
+    candidates: List[RetrievedPassage] = []
+    seen_keys: set[tuple[str, str]] = set()
+
+    for p in passages:
+        spans = getattr(p, "paragraph_spans", None) or []
+        if spans:
+            for sp in spans:
+                pid = str(sp.get("paragraph_id") or p.paragraph_id)
+                pg = int(sp.get("page_number") or p.page_number)
+                txt = str(sp.get("text") or "").strip()
+                sec = str(sp.get("section_type") or p.section_type)
+                if not txt:
+                    continue
+                key = (p.document_id, pid)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                candidates.append(
+                    p.model_copy(
+                        update={
+                            "paragraph_id": pid,
+                            "page_number": pg,
+                            "original_text": txt,
+                            "section_type": sec,
+                        }
+                    )
+                )
+        else:
+            key = (p.document_id, p.paragraph_id)
+            if key not in seen_keys:
+                seen_keys.add(key)
+                candidates.append(p)
+    return candidates
+
+
+def _polarity_compatible(claim: str, passage_text: str) -> bool:
+    claim_allowed = bool(_OUTCOME_ALLOWED_RE.search(claim))
+    claim_rejected = bool(_OUTCOME_REJECTED_RE.search(claim))
+    p_allowed = bool(_OUTCOME_ALLOWED_RE.search(passage_text))
+    p_rejected = bool(_OUTCOME_REJECTED_RE.search(passage_text))
+
+    if claim_allowed and not claim_rejected and p_rejected and not p_allowed:
+        return False
+    if claim_rejected and not claim_allowed and p_allowed and not p_rejected:
+        return False
+    return True
+
+
 def _score_passage_support(claim: str, passage: RetrievedPassage) -> Tuple[float, bool]:
     claim_tokens = _content_tokens(claim)
     passage_tokens = _content_tokens(passage.original_text)
     if not claim_tokens or not passage_tokens:
         return 0.0, False
 
+    if not _polarity_compatible(claim, passage.original_text):
+        return 0.12, False
+
     overlap_ratio = len(claim_tokens & passage_tokens) / len(claim_tokens)
+
+    # Critical guard 1: asserted money amounts & statutory sections must match 100%
+    claim_currency = _currency_numbers(claim)
+    passage_currency = _currency_numbers(passage.original_text)
+    if claim_currency and not claim_currency.issubset(passage_currency):
+        return round(overlap_ratio * 0.25, 4), False
+
+    claim_secs = _section_refs(claim)
+    passage_secs = _section_refs(passage.original_text)
+    if claim_secs and not claim_secs.issubset(passage_secs):
+        return round(overlap_ratio * 0.28, 4), False
+
+    # Critical guard 2: general numbers (dates, years, percentages, days) must match >= 80%
     claim_nums = _numbers(claim)
     passage_nums = _numbers(passage.original_text)
-
-    # Critical guard: if a claim asserts specific numbers/amounts/dates/sections,
-    # check that those numbers are actually present in the candidate passage.
     if claim_nums:
         num_match_ratio = len(claim_nums & passage_nums) / len(claim_nums)
-        if num_match_ratio < 0.5:
-            return round(overlap_ratio * 0.35, 4), False
+        if num_match_ratio < 0.80:
+            return round(overlap_ratio * 0.30, 4), False
         score = 0.65 * overlap_ratio + 0.35 * num_match_ratio
     else:
         score = overlap_ratio
@@ -112,7 +199,7 @@ def verify_and_ground_answer(
     requires_external_legal_info: bool = False,
     external_legal_note: Optional[str] = None,
 ) -> GroundingReport:
-    """Execute the 7-step Part 9 citation-grounding workflow."""
+    """Execute the 7-step Part 9 citation-grounding workflow on paragraph-level spans."""
     if not retrieved_passages or INSUFFICIENT_EVIDENCE_MESSAGE.lower() in candidate_answer.lower():
         return GroundingReport(
             original_answer=candidate_answer,
@@ -140,23 +227,28 @@ def verify_and_ground_answer(
             external_legal_note=external_legal_note,
         )
 
+    paragraph_candidates = _expand_to_paragraph_candidates(retrieved_passages)
+    if not paragraph_candidates:
+        paragraph_candidates = retrieved_passages
+
     verifications: List[ClaimVerification] = []
     kept_claims: List[str] = []
     removed_claims: List[str] = []
-    citations_by_key: dict[tuple[str, str], Citation] = {}
+    citations_by_key: Dict[tuple[str, str], Citation] = {}
 
     precision_hits = 0
     correctness_hits = 0
     completeness_hits = 0
 
-    for c_idx, claim in enumerate(claims, start=1):
+    for claim in claims:
         scored_passages: List[Tuple[float, bool, RetrievedPassage]] = []
-        for p in retrieved_passages:
+        for p in paragraph_candidates:
             sc, nums_ok = _score_passage_support(claim, p)
             scored_passages.append((sc, nums_ok, p))
 
         scored_passages.sort(key=lambda item: item[0], reverse=True)
         best_score, best_nums_ok, best_passage = scored_passages[0]
+        runner_up_score = scored_passages[1][0] if len(scored_passages) > 1 else 0.0
 
         if best_score >= 0.42 and best_nums_ok:
             status = ClaimSupportStatus.SUPPORTED
@@ -166,7 +258,7 @@ def verify_and_ground_answer(
             reason = f"Claim partially supported by {best_passage.paragraph_id} (score={best_score:.2f})."
         else:
             status = ClaimSupportStatus.UNSUPPORTED
-            reason = "No retrieved passage provides sufficient factual or numeric support for this claim."
+            reason = "No retrieved paragraph provides sufficient factual, numeric, or polarity support for this claim."
 
         if status in (ClaimSupportStatus.SUPPORTED, ClaimSupportStatus.WEAKLY_SUPPORTED):
             key = (best_passage.document_id, best_passage.paragraph_id)
@@ -177,8 +269,9 @@ def verify_and_ground_answer(
             completeness_hits += 1
             if status == ClaimSupportStatus.SUPPORTED:
                 correctness_hits += 1
-                # Precision: check if top-1 passage beat runner-up cleanly or equals highest reranked match
-                if len(scored_passages) == 1 or best_score >= scored_passages[1][0]:
+                # Non-tautological precision: requires strong exact support (>=0.75) OR unambiguous margin over runner-up (>=0.06)
+                margin = best_score - runner_up_score
+                if len(scored_passages) == 1 or best_score >= 0.75 or margin >= 0.06:
                     precision_hits += 1
             verifications.append(
                 ClaimVerification(

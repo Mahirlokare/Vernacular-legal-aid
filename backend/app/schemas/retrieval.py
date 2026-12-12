@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, Field
 
@@ -12,6 +12,7 @@ class RetrievedPassage(BaseModel):
     document_id: str
     page_number: int
     paragraph_id: str
+    paragraph_spans: List[Dict[str, Any]] = Field(default_factory=list)
     section_heading: Optional[str] = None
     section_type: str = "unknown"
     original_text: str

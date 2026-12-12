@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from app.ai_core.citation_grounder import (
     INSUFFICIENT_EVIDENCE_MESSAGE,
+    _expand_to_paragraph_candidates,
     split_legal_sentences,
     verify_and_ground_answer,
 )
@@ -23,60 +24,127 @@ _DOC_SPECIFIC_HINTS = re.compile(
     r"court\s+decide|parties\s+to\s+do|important\s+dates|deadline\s+in\s+this|paragraph)\b",
     re.IGNORECASE,
 )
-_TOKEN_RE = re.compile(r"[a-zA-Z0-9]+")
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u0D7F]+")
 _STOPWORDS = {
-    "what", "when", "where", "which", "who", "how", "the", "is", "are", "was",
+    "what", "when", "where", "which", "who", "whom", "how", "the", "is", "are", "was",
     "were", "did", "does", "do", "for", "from", "with", "that", "this", "and",
-    "or", "in", "on", "to", "of", "by", "about", "there", "any", "mean",
+    "or", "in", "on", "to", "of", "by", "about", "there", "any", "mean", "please", "much",
+}
+
+_TARGET_ASK_RE = re.compile(
+    r"\b(?:what\s+(?:is|was|are|were)\s+(?:the\s+)?|which\s+)([a-zA-Z]+(?:\s+[a-zA-Z]+){0,3})",
+    re.IGNORECASE,
+)
+_GENERIC_HEAD_NOUNS = {"amount", "number", "date", "period", "sum", "details", "value", "total"}
+# Allow common paraphrases only when asking about a single broad legal noun
+_TARGET_SYNONYM_HINTS = {
+    "award": {"compensation", "refund", "pay", "directed", "costs", "damages"},
+    "decision": {"order", "ordered", "directed", "allowed", "dismissed", "held"},
+    "outcome": {"order", "ordered", "allowed", "dismissed", "directed", "disposed"},
+    "penalty": {"fine", "compensation", "damages", "interest", "costs"},
+    "deadline": {"before", "within", "days", "date", "comply"},
 }
 
 
-_TARGET_ASK_RE = re.compile(
-    r"\b(?:what\s+(?:is|was|are|were)\s+(?:the\s+)?|which\s+|how\s+(?:much|many)\s+(?:is|was|are|were)?\s*)([a-zA-Z]+(?:\s+[a-zA-Z]+){0,2})",
-    re.IGNORECASE,
-)
+def _classify_query_intent(question_en: str) -> str:
+    q = (question_en or "").lower()
+    if any(k in q for k in ("relief claimed", "relief sought", "prayer", "prayed", "demanded")):
+        return "relief_claimed"
+    if any(k in q for k in ("final order", "court order", "commission order", "decide", "decision", "award", "directed to pay", "refund", "compensation", "verdict")):
+        return "final_order"
+    if any(k in q for k in ("deadline", "due date", "on or before", "within how many", "hearing date", "last date")):
+        return "deadlines"
+    if any(k in q for k in ("who filed", "who is the complainant", "who is the opposite", "parties", "case number", "which court", "which commission")):
+        return "parties_case_info"
+    if any(k in q for k in ("section", "which act", "which law", "limitation", "statute")):
+        return "relevant_laws"
+    if any(k in q for k in ("why did", "reasoning", "reason", "finding")):
+        return "reasoning"
+    if any(k in q for k in ("fact", "happened", "purchased", "when did", "how much")):
+        return "facts"
+    return "general"
+
+
+def _token_match_ratio(q_tokens: set[str], s_tokens: set[str]) -> float:
+    if not q_tokens or not s_tokens:
+        return 0.0
+    hits = 0.0
+    for qt in q_tokens:
+        if qt in s_tokens:
+            hits += 1.0
+        elif len(qt) >= 5 and any(st.startswith(qt[:4]) for st in s_tokens if len(st) >= 4):
+            hits += 0.75
+    return hits / len(q_tokens)
 
 
 def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassage]) -> str:
-    """Deterministic grounded answer builder when LLM_PROVIDER=extractive_grounded."""
+    """Intent-aware grounded answer builder when LLM_PROVIDER=extractive_grounded."""
     if not passages:
         return INSUFFICIENT_EVIDENCE_MESSAGE
 
+    para_candidates = _expand_to_paragraph_candidates(passages) or passages
     q_tokens = {w for w in _TOKEN_RE.findall(question_en.lower()) if len(w) > 2 and w not in _STOPWORDS}
-    combined_passage_text = " ".join(p.original_text.lower() for p in passages[:4])
+    combined_passage_text = " ".join(p.original_text.lower() for p in para_candidates[:8])
 
-    # If the user specifically asks "what is/was the <target phrase>", ensure at least one
-    # core token of that target phrase appears in the retrieved evidence.
     m_target = _TARGET_ASK_RE.search(question_en)
     if m_target:
         target_words = [
             w for w in _TOKEN_RE.findall(m_target.group(1).lower())
             if len(w) > 2 and w not in _STOPWORDS
         ]
-        if target_words and not any(w in combined_passage_text for w in target_words):
-            return INSUFFICIENT_EVIDENCE_MESSAGE
+        specific_modifiers = [w for w in target_words if w not in _GENERIC_HEAD_NOUNS]
+        check_words = specific_modifiers or target_words
+        if check_words:
+            direct_hit = any(w in combined_passage_text for w in check_words)
+            synonym_hit = (
+                len(check_words) == 1
+                and any(syn in combined_passage_text for syn in _TARGET_SYNONYM_HINTS.get(check_words[0], set()))
+            )
+            if not direct_hit and not synonym_hit:
+                return INSUFFICIENT_EVIDENCE_MESSAGE
 
-    scored_sents: List[tuple[float, str]] = []
+    intent = _classify_query_intent(question_en)
+    has_final_order_para = any(p.section_type == "final_order" for p in para_candidates)
+    scored_sents: List[Tuple[float, str]] = []
 
-    for rank_idx, p in enumerate(passages[:4]):
+    for rank_idx, p in enumerate(para_candidates[:10]):
         clean_text = sanitize_untrusted_text(p.original_text)
         sents = split_legal_sentences(clean_text)
         for sent in sents:
-            # Skip bare section headings when picking answer sentences
-            if sent.isupper() or (sent.endswith(":") and len(sent) < 70):
+            if sent.isupper() or (sent.endswith(":") and len(sent) < 75):
                 continue
             s_tokens = {w for w in _TOKEN_RE.findall(sent.lower()) if len(w) > 2 and w not in _STOPWORDS}
-            overlap = len(q_tokens & s_tokens) / max(1, len(q_tokens))
+            overlap = _token_match_ratio(q_tokens, s_tokens)
             if overlap <= 0.0:
                 continue
-            bonus = 0.15 if p.source_type == "user_document" else 0.05
-            rank_bonus = 0.10 / (rank_idx + 1)
-            scored_sents.append((overlap + bonus + rank_bonus, sent))
+
+            bonus = 0.14 if p.source_type == "user_document" else 0.04
+            rank_bonus = 0.08 / (rank_idx + 1)
+
+            sec = p.section_type
+            intent_bonus = 0.0
+            if intent == "final_order":
+                if sec == "final_order":
+                    intent_bonus = 0.24
+                elif sec == "relief_claimed" and has_final_order_para:
+                    intent_bonus = -0.25
+            elif intent == "relief_claimed" and sec == "relief_claimed":
+                intent_bonus = 0.24
+            elif intent == "deadlines" and sec in ("important_dates", "final_order"):
+                intent_bonus = 0.20
+            elif intent == "parties_case_info" and sec == "case_details":
+                intent_bonus = 0.20
+            elif intent == "relevant_laws" and sec == "relevant_laws":
+                intent_bonus = 0.18
+            elif intent == "reasoning" and sec == "court_reasoning":
+                intent_bonus = 0.18
+
+            scored_sents.append((overlap + bonus + rank_bonus + intent_bonus, sent))
 
     scored_sents.sort(key=lambda item: item[0], reverse=True)
     selected: List[str] = []
     for score, sent in scored_sents:
-        if score < 0.30:
+        if score < 0.28:
             continue
         if sent not in selected:
             selected.append(sent)
@@ -104,10 +172,12 @@ class GroundedQAEngine:
         validate_language(target_lang)
 
         detected_q_lang = detect_language(req.question, hint=target_lang)
-        # Translate question into document language (English) if needed
+        warnings: List[str] = []
         if detected_q_lang != "en":
             q_trans = translate_text(req.question, target_lang="en", source_lang=detected_q_lang)
             question_en = q_trans.translated_text
+            if q_trans.is_fallback and q_trans.warning:
+                warnings.append(f"Query translation notice: {q_trans.warning}")
         else:
             question_en = req.question
 
@@ -138,7 +208,6 @@ class GroundedQAEngine:
                     disclaimer=DisclaimerBlock(),
                 )
 
-            # General legal question without document -> query verified external sources only
             ret = self.retriever.retrieve(
                 RetrievalQuery(
                     query=question_en,
@@ -162,11 +231,13 @@ class GroundedQAEngine:
             combined_passages = ret.user_passages + ret.external_passages
 
         if not ret.has_sufficient_evidence or not combined_passages:
-            out_refusal = (
-                translate_text(INSUFFICIENT_EVIDENCE_MESSAGE, target_lang=target_lang, source_lang="en").translated_text
-                if target_lang != "en"
-                else INSUFFICIENT_EVIDENCE_MESSAGE
-            )
+            if target_lang != "en":
+                ref_trans = translate_text(INSUFFICIENT_EVIDENCE_MESSAGE, target_lang=target_lang, source_lang="en")
+                out_refusal = ref_trans.translated_text
+                trans_engine = ref_trans.translation_engine
+            else:
+                out_refusal = INSUFFICIENT_EVIDENCE_MESSAGE
+                trans_engine = "identity"
             return QAResponse(
                 question=req.question,
                 document_id=req.document_id,
@@ -181,12 +252,12 @@ class GroundedQAEngine:
                     "Check the original source paragraphs directly or consult a qualified lawyer / DLSA (Helpline 15100)."
                 ],
                 disclaimer=DisclaimerBlock(),
+                translation_engine=trans_engine,
             )
 
-        # Generate candidate answer (LangChain LLM or deterministic extractive fallback)
         user_text_block = format_passages_for_prompt(ret.user_passages) or "None."
         ext_text_block = format_passages_for_prompt(ret.external_passages) or "None."
-        candidate_en, _engine = self.llm.invoke_prompt(
+        candidate_en, llm_engine, llm_err = self.llm.invoke_prompt_safe(
             QA_PROMPT,
             {
                 "question": question_en,
@@ -194,10 +265,11 @@ class GroundedQAEngine:
                 "external_text": ext_text_block,
             },
         )
+        if llm_err:
+            warnings.append(llm_err)
         if not candidate_en:
             candidate_en = _extractive_candidate_answer(question_en, combined_passages)
 
-        # 7-step citation grounding verification
         requires_ext = bool(ret.external_passages and not ret.user_passages)
         ext_note = (
             "Statutory context retrieved from verified external India Code / NALSA reference sources."
@@ -217,8 +289,15 @@ class GroundedQAEngine:
             trans_res = translate_text(verified_en, target_lang=target_lang, source_lang="en")
             final_answer = trans_res.translated_text
             translation_engine = trans_res.translation_engine
+            if trans_res.is_fallback and trans_res.warning:
+                warnings.append(trans_res.warning)
         else:
             final_answer = verified_en
+
+        uncertain_claims = [
+            cl.claim_text for cl in grounding.claims if cl.status.value == "weakly_supported"
+        ]
+        uncertain_claims.extend(list(dict.fromkeys(warnings)))
 
         breakdown = EvidenceBreakdown(
             explicit_document_facts=[
@@ -227,9 +306,7 @@ class GroundedQAEngine:
             verified_external_sources=[
                 c.original_source_text for c in grounding.citations if c.source_type == "external_legal_source"
             ],
-            inferred_or_uncertain=[
-                cl.claim_text for cl in grounding.claims if cl.status.value == "weakly_supported"
-            ],
+            inferred_or_uncertain=uncertain_claims,
             cannot_be_determined=grounding.removed_claims,
         )
 

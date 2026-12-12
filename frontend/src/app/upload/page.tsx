@@ -50,10 +50,16 @@ export default function UploadPage() {
     setBusy(true);
     try {
       const res = await api.uploadDocument(file);
-      setActiveDocId(res.document_id);
-      setStatusMsg(
-        `Processed "${res.filename}" (${res.page_count} page${res.page_count === 1 ? "" : "s"}) — Status: ${res.status}. ${res.message}`
-      );
+      if (res.status === "failed") {
+        setError(`Processed "${res.filename}" but extraction failed: ${res.message}`);
+      } else {
+        setActiveDocId(res.document_id);
+        const warnNote =
+          res.warnings && res.warnings.length > 0 ? ` Warning: ${res.warnings.join(" ")}` : "";
+        setStatusMsg(
+          `Processed "${res.filename}" (${res.page_count} page${res.page_count === 1 ? "" : "s"}) — Status: ${res.status}. ${res.message}${warnNote}`
+        );
+      }
       setFile(null);
       await refreshDocuments();
     } catch (err) {
@@ -249,8 +255,9 @@ export default function UploadPage() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
+                          disabled={doc.status !== "ready"}
                           onClick={() => setActiveDocId(doc.document_id)}
-                          className={`rounded border px-2.5 py-1 text-xs font-semibold transition ${
+                          className={`rounded border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-40 ${
                             isActive
                               ? "border-[var(--accent-navy)] bg-[var(--accent-navy-soft)] text-[var(--accent-navy)]"
                               : "border-[var(--border-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--bg-muted)]"

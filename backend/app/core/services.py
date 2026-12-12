@@ -2,17 +2,87 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 from app.ai_core.qa_engine import GroundedQAEngine
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.core.storage import AppStorage
+from app.ingestion.ocr import is_tesseract_available
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.retrieval.qdrant_store import QdrantStore
 from app.schemas.document import ParsedDocument
+
+
+def get_provider_diagnostics(settings: Optional[Settings] = None) -> Dict[str, Any]:
+    """Inspect active AI, retrieval, translation, and OCR capabilities without exposing secrets."""
+    cfg = settings or get_settings()
+    degraded: List[str] = []
+
+    llm_prov = cfg.llm_provider.strip().lower()
+    if llm_prov == "gemini":
+        llm_ready = bool(cfg.gemini_api_key.strip())
+        if not llm_ready:
+            degraded.append("LLM_PROVIDER=gemini but GEMINI_API_KEY is missing; falling back to extractive mode.")
+    elif llm_prov == "openai":
+        llm_ready = bool(cfg.openai_api_key.strip() or cfg.openai_base_url.strip())
+        if not llm_ready:
+            degraded.append("LLM_PROVIDER=openai but OPENAI_API_KEY/OPENAI_BASE_URL is missing.")
+    else:
+        llm_ready = False
+        degraded.append("Running in offline extractive LLM mode (set GEMINI_API_KEY or OPENAI_API_KEY for full reasoning).")
+
+    emb_prov = cfg.embedding_provider.strip().lower()
+    st_installed = bool(importlib.util.find_spec("sentence_transformers"))
+    if emb_prov == "sentence_transformers":
+        emb_ready = st_installed
+        if not st_installed:
+            degraded.append("EMBEDDING_PROVIDER=sentence_transformers but package is not installed.")
+    else:
+        emb_ready = False
+        degraded.append("Using local_lightweight hash embeddings; install requirements-ml.txt for multilingual-e5-base.")
+
+    rerank_prov = cfg.reranker_provider.strip().lower()
+    if rerank_prov == "cross_encoder":
+        rerank_ready = st_installed
+        if not st_installed:
+            degraded.append("RERANKER_PROVIDER=cross_encoder but sentence-transformers is not installed.")
+    else:
+        rerank_ready = False
+
+    trans_prov = cfg.translation_provider.strip().lower()
+    transformers_installed = bool(importlib.util.find_spec("transformers") and importlib.util.find_spec("torch"))
+    if trans_prov == "indictrans2":
+        trans_ready = transformers_installed
+        if not transformers_installed:
+            degraded.append("TRANSLATION_PROVIDER=indictrans2 but torch/transformers are not installed.")
+    elif trans_prov == "llm":
+        trans_ready = llm_ready
+        if not llm_ready:
+            degraded.append("TRANSLATION_PROVIDER=llm but no active LLM key is configured.")
+    else:
+        trans_ready = False
+        degraded.append("Using glossary_fallback translation; configure LLM or IndicTrans2 for full vernacular accuracy.")
+
+    ocr_ready = is_tesseract_available(cfg.tesseract_cmd)
+    if not ocr_ready:
+        degraded.append("Tesseract OCR binary not found on PATH; scanned image PDFs will require TESSERACT_CMD.")
+
+    readiness = "ready" if (llm_ready and emb_ready and trans_ready) else "degraded_offline"
+    return {
+        "readiness": readiness,
+        "providers": {
+            "llm": {"configured": llm_prov, "active": llm_ready, "model": cfg.gemini_model if llm_prov == "gemini" else cfg.openai_model if llm_prov == "openai" else "extractive_grounded"},
+            "embeddings": {"configured": emb_prov, "active": emb_ready, "model": cfg.embedding_model if emb_ready else "local_lightweight_768d"},
+            "reranker": {"configured": rerank_prov, "active": rerank_ready, "model": cfg.reranker_model if rerank_ready else "heuristic"},
+            "translation": {"configured": trans_prov, "active": trans_ready},
+            "ocr": {"available": ocr_ready},
+        },
+        "degraded_reasons": degraded,
+    }
 
 
 @lru_cache

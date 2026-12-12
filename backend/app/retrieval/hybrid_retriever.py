@@ -1,4 +1,4 @@
-"""Hybrid retrieval combining Qdrant dense vectors, BM25 keyword search, legal reference matching, and reranking."""
+"""Hybrid retrieval combining Qdrant dense vectors, Unicode BM25 keyword search, legal reference matching, and reranking."""
 
 from __future__ import annotations
 
@@ -11,17 +11,21 @@ from app.retrieval.qdrant_store import EXTERNAL_SOURCES_COLLECTION, QdrantStore
 from app.retrieval.reranker import BaseReranker, compare_before_after, get_reranker
 from app.schemas.retrieval import RetrievalQuery, RetrievalResult, RetrievedPassage
 
-_TOKEN_RE = re.compile(r"[a-zA-Z0-9]+")
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u0D7F]+")
 _LEGAL_REF_RE = re.compile(
-    r"\b(?:Section\s+\d+(?:\([0-9A-Za-z]+\))?|Article\s+\d+|Consumer\s+Protection\s+Act|Legal\s+Services\s+Authorities\s+Act|Limitation\s+Act)\b",
+    r"\b(?:(?:Section|Sec\.|Article|Art\.|Order|Rule)\s+\d+(?:\([0-9A-Za-z]+\))*|"
+    r"[A-Z][A-Za-z0-9,\s&()-]+Act(?:,\s*\d{4})?|"
+    r"Rs\.?\s*[\d,]+(?:\.\d+)?|₹\s*[\d,]+(?:\.\d+)?)\b",
     re.IGNORECASE,
 )
 
 _STOPWORDS = {
-    "what", "when", "where", "which", "who", "how", "the", "is", "are", "was",
-    "were", "did", "does", "do", "for", "from", "with", "that", "this", "and",
-    "or", "in", "on", "to", "of", "by", "about", "there", "any",
+    "what", "when", "where", "which", "who", "whom", "whose", "how", "the",
+    "is", "are", "was", "were", "did", "does", "do", "for", "from", "with",
+    "that", "this", "and", "or", "in", "on", "to", "of", "by", "about",
+    "there", "any", "please", "tell", "give", "find",
 }
+_GENERIC_LEGAL_BOILERPLATE = {"court", "commission", "document", "case", "order", "party", "parties", "law", "act"}
 
 
 def _tokenize(text: str) -> List[str]:
@@ -29,7 +33,7 @@ def _tokenize(text: str) -> List[str]:
 
 
 class HybridRetriever:
-    """Combines semantic search, BM25 lexical search, legal-reference matching, and metadata filtering."""
+    """Combines semantic search, Unicode BM25 lexical search, generalized legal-reference matching, and metadata filtering."""
 
     def __init__(
         self,
@@ -57,7 +61,7 @@ class HybridRetriever:
 
     @staticmethod
     def _legal_ref_scores(query: str, corpus: List[RetrievedPassage]) -> Dict[str, float]:
-        q_refs = {m.group(0).lower() for m in _LEGAL_REF_RE.finditer(query)}
+        q_refs = {m.group(0).lower().strip() for m in _LEGAL_REF_RE.finditer(query)}
         if not q_refs:
             return {}
         scores: Dict[str, float] = {}
@@ -81,7 +85,6 @@ class HybridRetriever:
         bm25_map = self._bm25_rank(query, corpus)
         ref_map = self._legal_ref_scores(query, corpus)
 
-        # RRF ranks for semantic + keyword
         sem_sorted = sorted(semantic_hits, key=lambda x: x.semantic_score, reverse=True)
         sem_rank = {p.chunk_id: idx + 1 for idx, p in enumerate(sem_sorted)}
         sem_score_map = {p.chunk_id: p.semantic_score for p in sem_sorted}
@@ -124,11 +127,23 @@ class HybridRetriever:
         q_tokens = set(_tokenize(query))
         if not q_tokens:
             return bool(passages)
+
+        specific_q = {t for t in q_tokens if t not in _GENERIC_LEGAL_BOILERPLATE} or q_tokens
         best_overlap = 0.0
+        best_specific_hits = 0
+        has_legal_ref_hit = any(p.legal_ref_score > 0 for p in passages[:3])
+
         for p in passages[:3]:
             p_tokens = set(_tokenize(p.original_text))
             overlap = len(q_tokens & p_tokens) / len(q_tokens)
+            spec_hits = len(specific_q & p_tokens)
             best_overlap = max(best_overlap, overlap)
+            best_specific_hits = max(best_specific_hits, spec_hits)
+
+        if has_legal_ref_hit:
+            return True
+        if best_specific_hits == 0 and any(t not in _GENERIC_LEGAL_BOILERPLATE for t in q_tokens):
+            return False
         return best_overlap >= self.min_evidence_overlap
 
     def retrieve(self, rq: RetrievalQuery) -> RetrievalResult:
@@ -157,7 +172,6 @@ class HybridRetriever:
         if rq.include_external_sources:
             ext_corpus = self.store.fetch_external_passages()
             if ext_corpus:
-                # Search external statutes using query + legal citations found in user passages
                 extra_terms = " ".join(
                     m.group(0)
                     for p in reranked_user[:2]
@@ -171,7 +185,6 @@ class HybridRetriever:
                 )
                 fused_ext = self._fuse_and_rank(ext_query, ext_sem, ext_corpus, top_k=3)
                 reranked_ext = self.reranker.rerank(ext_query, fused_ext, top_k=3)
-                # Keep only external passages with meaningful lexical/ref relevance
                 q_and_cit_tokens = set(_tokenize(ext_query))
                 external_passages = [
                     ep

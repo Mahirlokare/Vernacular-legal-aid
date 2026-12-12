@@ -1,74 +1,153 @@
 """Rule + heading-based legal-document structure detector.
 
-Never assumes every document follows a fixed template and marks unrecognizable
-blocks as `unknown` rather than inventing missing sections.
+Separates complainant's requested relief (RELIEF_CLAIMED) from the court's
+binding decision (FINAL_ORDER), preserves section-specific confidence scores,
+and marks unrecognizable blocks as `unknown` rather than inventing sections.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
 from app.schemas.document import DetectedSection, ExtractedParagraph, LegalSectionType
+
+_OPT_NUM = r"(?:(?:section\s+)?[0-9IVX]+[\.\)]\s+)?"
 
 _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
     (
         LegalSectionType.CASE_DETAILS,
         re.compile(
-            r"^(?:in\s+the\s+(?:supreme|high|district|civil|consumer)|before\s+the|"
-            r"case\s+no|complaint\s+no|miscellaneous\s+application|between|versus|vs\.?|parties|coram)\b",
+            rf"^{_OPT_NUM}(?:in\s+the\s+(?:supreme|high|district|civil|consumer|national|state)|"
+            r"before\s+the|case\s+(?:no|details)|complaint\s+no|miscellaneous\s+application|"
+            r"civil\s+appeal\s+no|writ\s+petition|cause\s+title|memo\s+of\s+parties|"
+            r"between|versus|vs\.?|parties|coram)\b",
             re.IGNORECASE,
         ),
         0.92,
     ),
     (
         LegalSectionType.FACTS,
-        re.compile(r"^(?:brief\s+)?facts(?:\s+of\s+the\s+case)?\b[:\-]?", re.IGNORECASE),
+        re.compile(
+            rf"^{_OPT_NUM}(?:(?:brief\s+)?facts(?:\s+of\s+the\s+case)?|background(?:\s+and\s+facts)?|"
+            r"factual\s+(?:matrix|background)|particulars\s+of\s+(?:the\s+)?dispute|"
+            r"case\s+of\s+the\s+(?:complainant|petitioner|appellant|plaintiff))\b[:\-]?",
+            re.IGNORECASE,
+        ),
         0.95,
     ),
     (
         LegalSectionType.ISSUES,
-        re.compile(r"^(?:legal\s+)?issues?(?:\s+framed|\s+for\s+consideration)?\b[:\-]?", re.IGNORECASE),
+        re.compile(
+            rf"^{_OPT_NUM}(?:(?:legal\s+)?issues?(?:\s+(?:framed|for\s+(?:consideration|determination)))?|"
+            r"points?\s+for\s+(?:determination|consideration)|questions?\s+for\s+consideration)\b[:\-]?",
+            re.IGNORECASE,
+        ),
+        0.95,
+    ),
+    (
+        LegalSectionType.RELIEF_CLAIMED,
+        re.compile(
+            rf"^{_OPT_NUM}(?:reliefs?\s+claimed|reliefs?\s+sought|relief\s+prayed|prayers?|"
+            r"claim\s+of\s+the\s+(?:complainant|petitioner|plaintiff))\b[:\-]?",
+            re.IGNORECASE,
+        ),
         0.95,
     ),
     (
         LegalSectionType.ARGUMENTS,
-        re.compile(r"^(?:arguments?|submissions?|contentions?)(?:\s+of\s+the\s+parties)?\b[:\-]?", re.IGNORECASE),
+        re.compile(
+            rf"^{_OPT_NUM}(?:arguments?|submissions?|contentions?|"
+            r"(?:case|response|reply|written\s+(?:version|statement)|defence)\s+of\s+"
+            r"(?:the\s+)?(?:opposite\s+part(?:y|ies)|respondents?|defendants?))\b[:\-]?",
+            re.IGNORECASE,
+        ),
         0.93,
     ),
     (
         LegalSectionType.RELEVANT_LAWS,
-        re.compile(r"^(?:relevant\s+laws?(?:\s+and\s+sections?)?|statutory\s+provisions?|applicable\s+law)\b[:\-]?", re.IGNORECASE),
+        re.compile(
+            rf"^{_OPT_NUM}(?:relevant\s+laws?(?:\s+and\s+sections?)?|statutory\s+provisions?|"
+            r"applicable\s+laws?|legal\s+framework|provisions\s+considered)\b[:\-]?",
+            re.IGNORECASE,
+        ),
         0.93,
     ),
     (
         LegalSectionType.COURT_REASONING,
-        re.compile(r"^(?:court\s+reasoning|reasons?|analysis|discussion|findings?)\b[:\-]?", re.IGNORECASE),
+        re.compile(
+            rf"^{_OPT_NUM}(?:court\s+reasoning|reasons?|reasoning|analysis|discussion|"
+            r"findings?|consideration|evidence\s+considered|evaluation\s+of\s+evidence|observations?)\b[:\-]?",
+            re.IGNORECASE,
+        ),
         0.93,
     ),
     (
-        LegalSectionType.FINAL_ORDER,
-        re.compile(r"^(?:final\s+order|order(?:\s+and\s+judgment)?|judgment|relief\s+claimed|demand\s+and\s+timeline|conclusion)\b[:\-]?", re.IGNORECASE),
-        0.95,
+        LegalSectionType.IMPORTANT_DATES,
+        re.compile(
+            rf"^{_OPT_NUM}(?:important\s+dates?(?:\s+and\s+compliance)?|deadlines?|"
+            r"compliance\s+schedule|compliance\s+timeline|next\s+date\s+of\s+hearing)\b[:\-]?",
+            re.IGNORECASE,
+        ),
+        0.94,
     ),
     (
-        LegalSectionType.IMPORTANT_DATES,
-        re.compile(r"^(?:important\s+dates?(?:\s+and\s+compliance)?|deadlines?|compliance\s+schedule)\b[:\-]?", re.IGNORECASE),
-        0.94,
+        LegalSectionType.FINAL_ORDER,
+        re.compile(
+            rf"^{_OPT_NUM}(?:final\s+order|operative\s+(?:order|part|portion)|"
+            r"order(?:\s+and\s+judgment)?|judgment|decision|disposition|"
+            r"conclusion(?:\s+and\s+order)?|directions?|result|held|demand\s+and\s+timeline)\b[:\-]?",
+            re.IGNORECASE,
+        ),
+        0.95,
     ),
 ]
 
 _CONTENT_HINTS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
-    (LegalSectionType.FINAL_ORDER, re.compile(r"\b(?:is\s+directed\s+to|hereby\s+ordered|complaint\s+is\s+(?:partly\s+)?allowed|disposed\s+of|you\s+are\s+hereby\s+called\s+upon)\b", re.IGNORECASE), 0.72),
-    (LegalSectionType.RELEVANT_LAWS, re.compile(r"\b(?:Section\s+\d+|Article\s+\d+|Consumer\s+Protection\s+Act|Legal\s+Services\s+Authorities\s+Act)\b", re.IGNORECASE), 0.68),
+    (
+        LegalSectionType.FINAL_ORDER,
+        re.compile(
+            r"\b(?:is\s+hereby\s+(?:ordered|directed)|hereby\s+ordered|opposite\s+part(?:y|ies)\s+(?:is|are)\s+directed\s+to|"
+            r"respondent\s+(?:is|are)\s+directed\s+to|complaint\s+is\s+(?:partly\s+)?(?:allowed|dismissed)|"
+            r"appeal\s+is\s+(?:allowed|dismissed|disposed)|petition\s+is\s+(?:allowed|dismissed|disposed\s+of)|"
+            r"you\s+are\s+hereby\s+called\s+upon)\b",
+            re.IGNORECASE,
+        ),
+        0.74,
+    ),
+    (
+        LegalSectionType.RELIEF_CLAIMED,
+        re.compile(
+            r"\b(?:complainant\s+(?:prays|seeks|has\s+prayed|claimed|claims)|"
+            r"petitioner\s+(?:prays|seeks)|reliefs?\s+(?:sought|prayed\s+for)\s+(?:by|are)|"
+            r"it\s+is\s+therefore\s+(?:most\s+respectfully\s+)?prayed)\b",
+            re.IGNORECASE,
+        ),
+        0.72,
+    ),
+    (
+        LegalSectionType.RELEVANT_LAWS,
+        re.compile(
+            r"\b(?:Section\s+\d+(?:\([0-9A-Za-z]+\))?|Article\s+\d+|[A-Z][A-Za-z\s]+Act,?\s*\d{4})\b",
+            re.IGNORECASE,
+        ),
+        0.65,
+    ),
 ]
 
 
 def _is_short_heading(text: str) -> bool:
     stripped = text.strip()
-    if stripped.endswith(":") or stripped.isupper():
-        return len(stripped) <= 100
-    return len(stripped) <= 75 and not stripped.endswith(".")
+    if len(stripped) <= 105 and (stripped.endswith(":") or stripped.isupper()):
+        return True
+    if len(stripped) <= 80 and not stripped.endswith("."):
+        return True
+    # Support inline heading prefixes like "RELIEF CLAIMED: ..." or "FACTS: ..."
+    if ":" in stripped[:55]:
+        prefix = stripped.split(":", 1)[0].strip()
+        if len(prefix.split()) <= 6:
+            return True
+    return False
 
 
 def detect_legal_structure(
@@ -80,28 +159,45 @@ def detect_legal_structure(
 
     current_section = LegalSectionType.UNKNOWN
     current_heading: str | None = None
-    current_conf = 0.0
+    current_conf = 0.3
+
+    # Check if document has any explicit legal headings; genuinely headingless documents must stay UNKNOWN
+    has_explicit_headings = any(
+        pattern.search(p.original_text.strip()) and _is_short_heading(p.original_text.strip())
+        for p in paragraphs
+        for _sec_type, pattern, _conf in _HEADING_PATTERNS
+    )
 
     updated: List[ExtractedParagraph] = []
-    for idx, para in enumerate(paragraphs):
+    para_confidences: List[float] = []
+
+    for para in paragraphs:
         text = para.original_text.strip()
         matched_heading = False
 
         for sec_type, pattern, conf in _HEADING_PATTERNS:
-            if pattern.search(text):
-                if _is_short_heading(text):
-                    current_section = sec_type
-                    current_heading = text[:80]
-                    current_conf = conf
-                    matched_heading = True
-                    break
+            if pattern.search(text) and _is_short_heading(text):
+                current_section = sec_type
+                current_heading = text.split(":", 1)[0].strip()[:80] if ":" in text[:55] and len(text) > 105 else text[:80]
+                current_conf = conf
+                matched_heading = True
+                break
 
         assigned_section = current_section
         assigned_heading = current_heading
+        assigned_conf = current_conf
 
+        # Conservative secondary content hints only when document has explicit structure
         if not matched_heading and current_section == LegalSectionType.UNKNOWN:
             assigned_section = LegalSectionType.UNKNOWN
             assigned_heading = None
+            assigned_conf = 0.3
+            if has_explicit_headings:
+                for hint_type, hint_re, hint_conf in _CONTENT_HINTS:
+                    if hint_re.search(text):
+                        assigned_section = hint_type
+                        assigned_conf = hint_conf
+                        break
 
         updated.append(
             para.model_copy(
@@ -111,14 +207,16 @@ def detect_legal_structure(
                 }
             )
         )
+        para_confidences.append(assigned_conf)
 
-    # Group contiguous paragraphs into DetectedSection objects
+    # Group contiguous paragraphs into DetectedSection objects without retroactive overwriting
     sections: List[DetectedSection] = []
-    for para in updated:
-        if not sections or sections[-1].section_type != para.section_type or sections[-1].heading != para.section_heading:
-            conf = 0.9 if para.section_type != LegalSectionType.UNKNOWN else 0.3
-            if para.section_type == current_section and current_conf > 0:
-                conf = current_conf
+    for para, p_conf in zip(updated, para_confidences):
+        if (
+            not sections
+            or sections[-1].section_type != para.section_type
+            or sections[-1].heading != para.section_heading
+        ):
             sections.append(
                 DetectedSection(
                     section_type=para.section_type,
@@ -126,7 +224,7 @@ def detect_legal_structure(
                     start_page=para.page_number,
                     end_page=para.page_number,
                     paragraph_ids=[para.paragraph_id],
-                    confidence=round(conf, 2),
+                    confidence=round(p_conf, 2),
                 )
             )
         else:

@@ -9,10 +9,22 @@ import { api, QAResponse } from "@/lib/api";
 import { useAppContext } from "@/lib/context";
 import { SAMPLE_DOC_ID } from "@/lib/sampleFixture";
 
-const SAMPLE_QUESTIONS = [
+const SAMPLE_DOC_QUESTIONS = [
   "What did the court order Zenith Electronics to pay?",
   "What is the limitation period under Section 69 Consumer Protection Act?",
   "What was the serial number of the refrigerator compressor motor?",
+];
+
+const GENERAL_DOC_QUESTIONS = [
+  "What did the court or authority finally order?",
+  "Who are the parties and what are the main facts?",
+  "What compliance deadlines or hearing dates are mentioned?",
+  "Which statutory sections or Acts are cited in this document?",
+];
+
+const STATUTORY_QUESTIONS = [
+  "What is the limitation period under Section 69 Consumer Protection Act?",
+  "Who is eligible for free legal aid under Section 12?",
 ];
 
 export default function QAPage() {
@@ -27,7 +39,12 @@ export default function QAPage() {
   const [result, setResult] = useState<QAResponse | null>(null);
 
   useEffect(() => {
-    if (activeDocId) setSelectedDoc(activeDocId);
+    if (activeDocId && activeDocId !== selectedDoc) {
+      setSelectedDoc(activeDocId);
+      setResult(null);
+      setError(null);
+      setShowEnglishOriginal(false);
+    }
   }, [activeDocId]);
 
   useEffect(() => {
@@ -40,11 +57,19 @@ export default function QAPage() {
     }
   }, []);
 
+  const suggestedQuestions = !selectedDoc
+    ? STATUTORY_QUESTIONS
+    : selectedDoc === SAMPLE_DOC_ID
+    ? SAMPLE_DOC_QUESTIONS
+    : GENERAL_DOC_QUESTIONS;
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!question.trim()) return;
     setLoading(true);
     setError(null);
+    setResult(null);
+    setShowEnglishOriginal(false);
     try {
       const res = await api.askQuestion({
         question: question.trim(),
@@ -89,9 +114,13 @@ export default function QAPage() {
                   id="qa-doc-select"
                   value={selectedDoc}
                   onChange={(e) => {
-                    setSelectedDoc(e.target.value);
-                    if (e.target.value && e.target.value !== SAMPLE_DOC_ID) {
-                      setActiveDocId(e.target.value);
+                    const next = e.target.value;
+                    setSelectedDoc(next);
+                    setResult(null);
+                    setError(null);
+                    setShowEnglishOriginal(false);
+                    if (next && next !== SAMPLE_DOC_ID) {
+                      setActiveDocId(next);
                     }
                   }}
                   className="mt-1.5 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
@@ -134,7 +163,7 @@ export default function QAPage() {
                 className="mt-1.5 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] p-3 text-sm text-[var(--ink-primary)]"
               />
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {SAMPLE_QUESTIONS.map((sq) => (
+                {suggestedQuestions.map((sq) => (
                   <button
                     key={sq}
                     type="button"
@@ -198,6 +227,15 @@ export default function QAPage() {
               <p className="text-[15px] leading-relaxed text-[var(--ink-primary)]">
                 {showEnglishOriginal ? result.original_english_answer : result.answer}
               </p>
+
+              {(result.translation_engine.includes("glossary_fallback") ||
+                result.translation_engine.includes("degraded") ||
+                result.translation_engine === "sample_fixture_preview" ||
+                result.translation_engine === "supabase_statute_lookup") && (
+                <InlineAlert variant="warning">
+                  Mode notice ({result.translation_engine}): verify exact legal wording and regional wording against the English source citations below.
+                </InlineAlert>
+              )}
 
               {result.needs_document_upload && (
                 <div>

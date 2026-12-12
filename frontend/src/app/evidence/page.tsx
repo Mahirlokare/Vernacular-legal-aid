@@ -1,18 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
 import { EmptyState, InlineAlert, LoadingSkeleton } from "@/components/Feedback";
 import { QuoteIcon, SearchIcon } from "@/components/Icons";
 import { api, ExtractedParagraph } from "@/lib/api";
 import { useAppContext } from "@/lib/context";
 import { SAMPLE_DOC_ID } from "@/lib/sampleFixture";
 
-export default function EvidencePage() {
+function EvidenceContent() {
+  const searchParams = useSearchParams();
   const { activeDocId, setActiveDocId } = useAppContext();
-  const [docId, setDocId] = useState<string>("");
+  const qId = searchParams.get("id");
+  const highlightPara = searchParams.get("para") || "";
+  const docId = qId || activeDocId || SAMPLE_DOC_ID;
   const [paragraphs, setParagraphs] = useState<ExtractedParagraph[]>([]);
-  const [highlightPara, setHighlightPara] = useState<string>("");
   const [pageFilter, setPageFilter] = useState<string>("all");
   const [sectionFilter, setSectionFilter] = useState<string>("all");
   const [searchText, setSearchText] = useState<string>("");
@@ -20,19 +23,17 @@ export default function EvidencePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      const sp = new URLSearchParams(window.location.search);
-      const qId = sp.get("id");
-      const para = sp.get("para") || "";
-      setHighlightPara(para);
-      const target = qId || activeDocId || SAMPLE_DOC_ID;
-      setDocId(target);
-      if (qId && qId !== SAMPLE_DOC_ID) setActiveDocId(qId);
+    if (qId && qId !== SAMPLE_DOC_ID && qId !== activeDocId) {
+      setActiveDocId(qId);
     }
-  }, [activeDocId, setActiveDocId]);
+  }, [qId, activeDocId, setActiveDocId]);
 
   useEffect(() => {
     if (!docId) return;
+    setParagraphs([]);
+    setPageFilter("all");
+    setSectionFilter("all");
+    setSearchText("");
     setLoading(true);
     setError(null);
     api
@@ -207,5 +208,13 @@ export default function EvidencePage() {
         })}
       </div>
     </div>
+  );
+}
+
+export default function EvidencePage() {
+  return (
+    <Suspense fallback={<LoadingSkeleton rows={4} />}>
+      <EvidenceContent />
+    </Suspense>
   );
 }

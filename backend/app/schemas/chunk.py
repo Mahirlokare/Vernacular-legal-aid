@@ -9,6 +9,13 @@ from pydantic import BaseModel, Field
 from app.schemas.document import LegalSectionType
 
 
+class ParagraphSpan(BaseModel):
+    paragraph_id: str
+    page_number: int
+    text: str
+    section_type: str = "unknown"
+
+
 class ChunkMetadata(BaseModel):
     document_id: str
     chunk_id: str
@@ -17,6 +24,7 @@ class ChunkMetadata(BaseModel):
     primary_page: int
     paragraph_ids: List[str]
     primary_paragraph_id: str
+    paragraph_spans: List[ParagraphSpan] = Field(default_factory=list)
     section_type: LegalSectionType
     section_heading: Optional[str] = None
     parent_section: Optional[str] = None
@@ -47,5 +55,7 @@ class TranslationResult(BaseModel):
     source_language: str
     target_language: str
     translation_engine: str
+    is_fallback: bool = False
+    warning: Optional[str] = None
     preserved_terms: List[str] = Field(default_factory=list)
     term_mappings: Dict[str, str] = Field(default_factory=dict)

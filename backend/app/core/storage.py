@@ -42,10 +42,17 @@ class AppStorage:
                     status TEXT NOT NULL,
                     error_message TEXT,
                     ocr_pages_json TEXT NOT NULL DEFAULT '[]',
+                    failed_pages_json TEXT NOT NULL DEFAULT '[]',
+                    warnings_json TEXT NOT NULL DEFAULT '[]',
                     created_at TEXT NOT NULL
                 )
                 """
             )
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(documents)").fetchall()}
+            if "failed_pages_json" not in cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN failed_pages_json TEXT NOT NULL DEFAULT '[]'")
+            if "warnings_json" not in cols:
+                conn.execute("ALTER TABLE documents ADD COLUMN warnings_json TEXT NOT NULL DEFAULT '[]'")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS reminders (
@@ -111,24 +118,28 @@ class AppStorage:
         status: ProcessingStatus,
         page_count: Optional[int] = None,
         ocr_pages: Optional[List[int]] = None,
+        failed_pages: Optional[List[int]] = None,
+        warnings: Optional[List[str]] = None,
         error_message: Optional[str] = None,
     ) -> None:
         with self._connect() as conn:
             row = conn.execute(
-                "SELECT page_count, ocr_pages_json FROM documents WHERE document_id = ?",
+                "SELECT page_count, ocr_pages_json, failed_pages_json, warnings_json FROM documents WHERE document_id = ?",
                 (document_id,),
             ).fetchone()
             if not row:
                 return
             pg = page_count if page_count is not None else int(row["page_count"])
             ocr_json = json.dumps(ocr_pages) if ocr_pages is not None else row["ocr_pages_json"]
+            failed_json = json.dumps(failed_pages) if failed_pages is not None else row["failed_pages_json"]
+            warnings_json = json.dumps(warnings) if warnings is not None else row["warnings_json"]
             conn.execute(
                 """
                 UPDATE documents
-                SET status = ?, page_count = ?, ocr_pages_json = ?, error_message = ?
+                SET status = ?, page_count = ?, ocr_pages_json = ?, failed_pages_json = ?, warnings_json = ?, error_message = ?
                 WHERE document_id = ?
                 """,
-                (status.value, pg, ocr_json, error_message, document_id),
+                (status.value, pg, ocr_json, failed_json, warnings_json, error_message, document_id),
             )
 
     def get_document(self, document_id: str) -> Optional[Dict[str, Any]]:
@@ -141,6 +152,8 @@ class AppStorage:
             return None
         d = dict(row)
         d["ocr_pages"] = json.loads(d.pop("ocr_pages_json", "[]"))
+        d["failed_pages"] = json.loads(d.pop("failed_pages_json", "[]"))
+        d["warnings"] = json.loads(d.pop("warnings_json", "[]"))
         return d
 
     def list_documents_by_owner(self, owner_id: str) -> List[Dict[str, Any]]:
@@ -153,6 +166,8 @@ class AppStorage:
         for row in rows:
             d = dict(row)
             d["ocr_pages"] = json.loads(d.pop("ocr_pages_json", "[]"))
+            d["failed_pages"] = json.loads(d.pop("failed_pages_json", "[]"))
+            d["warnings"] = json.loads(d.pop("warnings_json", "[]"))
             out.append(d)
         return out
 

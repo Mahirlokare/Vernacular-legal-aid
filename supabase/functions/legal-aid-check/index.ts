@@ -72,7 +72,9 @@ Deno.serve(async (req: Request) => {
     }
 
     const disclaimer =
-      "Preliminary informational check only under Section 12 & 13(1) of the Legal Services Authorities Act, 1987. Official eligibility is decided solely by the concerned DLSA / SLSA / SCLSC.";
+      body.language && body.language !== "en"
+        ? "Preliminary informational check only under Section 12 & 13(1) of the Legal Services Authorities Act, 1987. Cloud Edge Function output is in English; connect the FastAPI backend for regional translations. Official eligibility is decided solely by the concerned DLSA / SLSA / SCLSC."
+        : "Preliminary informational check only under Section 12 & 13(1) of the Legal Services Authorities Act, 1987. Official eligibility is decided solely by the concerned DLSA / SLSA / SCLSC.";
 
     if (catCode !== "none") {
       const cat = categoriesMap.get(catCode);

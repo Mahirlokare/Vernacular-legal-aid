@@ -33,17 +33,19 @@ QA_PROMPT = ChatPromptTemplate.from_messages(
         (
             "system",
             f"{_SECURITY_PREAMBLE}\n"
-            "Answer the citizen's question strictly using the retrieved passages below. "
+            "Answer the citizen's question in clear, plain English strictly using the retrieved passages below. "
+            "CRITICAL RULE: Distinguish strictly between what a party/complainant demanded or claimed ('Relief Claimed' / 'Prayer') "
+            "and what the court, commission, or authority actually ordered ('Final Order' / 'Decision'). Never present a party's claim as the court's final order. "
             "If the passages do not contain enough evidence, reply exactly: "
             "'I could not find sufficient supporting information in the available document to answer this confidently.' "
-            "Do not give unsupported legal advice. Preserve exact legal figures, dates, and statutory sections.",
+            "Do not give unsupported legal advice. Preserve exact legal figures, dates, party names, and statutory sections.",
         ),
         (
             "human",
             "Question: {question}\n\n"
             "<document_evidence>\n{evidence_text}\n</document_evidence>\n\n"
             "<verified_external_sources>\n{external_text}\n</verified_external_sources>\n\n"
-            "Provide a clear, plain-language answer grounded strictly in the passages above.",
+            "Provide a clear, plain-language English answer grounded strictly in the passages above.",
         ),
     ]
 )

@@ -120,4 +120,60 @@ def test_detects_empty_blank_pdf() -> None:
     )
     assert parsed.has_usable_text is False
     assert parsed.ocr_pages == [1]
+    assert parsed.failed_pages == [1]
     assert len(parsed.errors) >= 1
+
+
+def test_two_column_reading_order_and_inline_heading_split() -> None:
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    # Full-width top header
+    page.insert_text((50, 50), "BEFORE THE CONSUMER COMMISSION, MUMBAI")
+    # Left column blocks (wrapped within left half x=50..275)
+    page.insert_textbox(
+        pymupdf.Rect(50, 120, 275, 210),
+        "FACTS OF THE CASE: Left column paragraph one explains the booking.",
+    )
+    page.insert_textbox(
+        pymupdf.Rect(50, 220, 275, 310),
+        "Left column paragraph two explains delayed delivery of possession.",
+    )
+    # Right column blocks (wrapped within right half x=320..545)
+    page.insert_textbox(
+        pymupdf.Rect(320, 120, 545, 210),
+        "FINAL ORDER: Right column paragraph one directs refund of Rs. 2,50,000.",
+    )
+    page.insert_textbox(
+        pymupdf.Rect(320, 220, 545, 310),
+        "Right column paragraph two grants Rs. 25,000 litigation costs.",
+    )
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    parsed = parse_pdf_document(pdf_bytes, "two_col.pdf", "doc_two_col")
+    texts = [p.original_text for p in parsed.paragraphs]
+    # Left column must come cleanly before right column
+    idx_left2 = next(i for i, t in enumerate(texts) if "Left column paragraph two" in t)
+    idx_right1 = next(i for i, t in enumerate(texts) if "Right column paragraph one" in t)
+    assert idx_left2 < idx_right1
+    # Inline heading must be split cleanly into its own heading paragraph
+    assert any(t == "FACTS OF THE CASE:" for t in texts)
+    assert any(t == "FINAL ORDER:" for t in texts)
+
+
+def test_strips_repeated_headers_footers_across_multipage_pdf() -> None:
+    doc = pymupdf.open()
+    for i in range(1, 5):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((50, 35), "RUNNING COURT HEADER - DO NOT REPEAT")
+        page.insert_text((50, 180), f"Substantive judgment paragraph on page {i} discussing consumer rights.")
+        page.insert_text((250, 810), f"Page {i} of 4")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    parsed = parse_pdf_document(pdf_bytes, "headers.pdf", "doc_headers")
+    joined = " ".join(p.original_text for p in parsed.paragraphs)
+    assert "RUNNING COURT HEADER" not in joined
+    assert "Page 1 of 4" not in joined
+    assert parsed.text_pages == [1, 2, 3, 4]
+    assert len(parsed.paragraphs) == 4

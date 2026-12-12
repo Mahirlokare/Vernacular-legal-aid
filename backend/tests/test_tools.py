@@ -161,3 +161,63 @@ def test_complaint_draft_requires_confirmation_flags_missing_and_exports() -> No
 
     pdf_bytes = export_draft_to_pdf(draft)
     assert pdf_bytes.startswith(b"%PDF-")
+
+
+def test_mixed_date_sentence_relief_role_and_context_complaint_facts() -> None:
+    import pymupdf
+    from app.schemas.document import ExtractionMethod, ExtractedParagraph, LegalSectionType, ParsedDocument
+
+    doc = pymupdf.open()
+    p = doc.new_page()
+    p.insert_text(
+        (50, 60),
+        "IN THE DISTRICT CONSUMER COMMISSION, THANE\n"
+        "Arjun Mehta v. Horizon Motors Ltd.\n"
+        "FACTS OF THE CASE:\n"
+        "The complainant purchased an electric scooter on 10.03.2024 vide Invoice No. HM-991 for Rs. 1,15,000/-.\n"
+        "The battery failed on 22.05.2024 and replacement was refused.\n"
+        "RELIEF CLAIMED:\n"
+        "The complainant prayed for Rs. 5,00,000/- punitive compensation within 15 days.\n"
+        "FINAL ORDER:\n"
+        "Complainant paid Rs. 1,15,000 on 10.03.2024;\n"
+        "Opposite Party is directed to refund Rs. 90,000/- on or before 15th May 2027.",
+    )
+    parsed = parse_pdf_document(doc.tobytes(), "horizon.pdf", "doc_horizon")
+    doc.close()
+
+    # 1. Mixed-date sentence + relief_claimed separation in DeadlineExtractor
+    dl_res = extract_deadlines_from_document(parsed, reference_date=date(2026, 12, 10))
+    by_expr = {i.original_expression: i for i in dl_res.items}
+    assert by_expr["10.03.2024"].category == DateCategory.PAST_DATE
+    assert by_expr["15th May 2027"].category == DateCategory.EXPLICIT_DEADLINE
+    assert by_expr["15th May 2027"].normalized_date == "2027-05-15"
+    # Timeline in RELIEF_CLAIMED must NOT become an EXPLICIT_DEADLINE
+    assert all(
+        i.category != DateCategory.EXPLICIT_DEADLINE
+        for i in dl_res.items
+        if "15 days" in i.original_expression
+    )
+
+    # 2. Complaint extractor picks purchase consideration (1,15,000) & date (10.03.2024), NOT award (90,000) or claim (5,00,000)
+    facts = extract_candidate_complaint_facts(parsed)
+    assert facts.suggested_fields["amount_paid_inr"] == "1,15,000"
+    assert facts.suggested_fields["purchase_date"] == "10.03.2024"
+    assert facts.suggested_fields["cause_of_action_date"] == "22.05.2024"
+    assert "Arjun Mehta" in facts.suggested_fields.get("complainant_name", "")
+
+    # 3. PDF export handles Unicode rupee symbol cleanly
+    draft = generate_complaint_draft(
+        ComplaintGenerateRequest(
+            confirmed_by_user=True,
+            confirmed_fields={
+                "district_or_state_name": "Thane",
+                "complainant_name": "Arjun Mehta",
+                "opposite_party_name": "Horizon Motors Ltd.",
+                "product_or_service": "Electric Scooter ₹1,15,000",
+                "amount_paid_inr": "1,15,000",
+            },
+        ),
+        owner_id="u_uni",
+    )
+    pdf_bytes = export_draft_to_pdf(draft)
+    assert pdf_bytes.startswith(b"%PDF-")

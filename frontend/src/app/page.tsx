@@ -19,7 +19,7 @@ import { useAppContext } from "@/lib/context";
 const QUICK_PROMPTS = [
   "What is the limitation period under Section 69 CPA 2019?",
   "Who is eligible for free legal aid under Section 12?",
-  "What did the court order Zenith Electronics to pay?",
+  "What are the remedies under Section 35 Consumer Protection Act?",
 ];
 
 const PIPELINE_STEPS = [

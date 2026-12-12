@@ -1,4 +1,4 @@
-"""Legal date & deadline extractor with 6-category classification and strict anti-hallucination rules."""
+"""Legal date & deadline extractor with clause-level, section-role classification and anti-hallucination rules."""
 
 from __future__ import annotations
 
@@ -8,28 +8,61 @@ from typing import List, Optional
 
 from app.ai_core.citation_grounder import split_legal_sentences
 from app.schemas.deadline import DateCategory, DeadlineExtractionResult, ExtractedDateItem
-from app.schemas.document import ParsedDocument
+from app.schemas.document import LegalSectionType, ParsedDocument
 
+_MONTH_PATTERN = (
+    r"January|February|March|April|May|June|July|August|September|October|November|December|"
+    r"Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+)
 _EXPLICIT_DATE_RE = re.compile(
-    r"\b(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}|"
-    r"\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{4})\b",
+    rf"\b(\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTH_PATTERN})\.?\s+\d{{4}}|"
+    rf"(?:{_MONTH_PATTERN})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}|"
+    r"\d{4}-\d{2}-\d{2}|"
+    r"\d{1,2}[./-]\d{1,2}[./-]\d{4})\b",
     re.IGNORECASE,
 )
+_NUM_WORDS = r"(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen|thirty|forty[- ]?five|sixty|ninety)"
 _RELATIVE_PERIOD_RE = re.compile(
-    r"\b((?:within|not\s+later\s+than)\s+\d+\s+(?:days?|weeks?|months?|years?)\s+(?:from|of|after)\s+[^.;,]+)",
+    rf"\b((?:within|not\s+later\s+than|for\s+a\s+period\s+of)\s+{_NUM_WORDS}\s+(?:days?|weeks?|months?|years?)"
+    r"(?:\s+(?:from|of|after)\s+[^.;]+|\s+hereof)?)",
     re.IGNORECASE,
 )
 
-_HEARING_HINTS = re.compile(r"\b(?:hearing|listed\s+on|next\s+date|scheduled\s+for|appear\s+on)\b", re.IGNORECASE)
-_DEADLINE_HINTS = re.compile(r"\b(?:on\s+or\s+before|must\s+comply|directed\s+to\s+.*?\bby\b|within\s+\d+\s+days?|pay\s+.*\bby\b|compliance\s+required)\b", re.IGNORECASE)
-_EVENT_DEP_HINTS = re.compile(r"\b(?:from\s+receipt|from\s+the\s+date\s+of\s+service|upon\s+receipt|after\s+notice)\b", re.IGNORECASE)
-_RULE_HINTS = re.compile(r"\b(?:limitation|appeal\s+period|Section\s+69|Limitation\s+Act)\b", re.IGNORECASE)
-_HISTORICAL_HINTS = re.compile(r"\b(?:purchased|booked|cancelled|vacated|handed\s+over|dated|agreement\s+dated|complaints?\s+dated|supplied|arose\s+on|from\s+\d{1,2}\s+\w+\s+\d{4})\b", re.IGNORECASE)
+_HEARING_HINTS = re.compile(r"\b(?:hearing|listed\s+on|next\s+date|scheduled\s+for|appear\s+on|fixed\s+for)\b", re.IGNORECASE)
+_DEADLINE_HINTS = re.compile(
+    r"\b(?:on\s+or\s+before|must\s+comply|directed\s+to\b|pay\b.*\bby\b|refund\b.*\bby\b|"
+    r"compliance\s+required|on\s+or\s+prior\s+to|by\s+\d{1,2})\b",
+    re.IGNORECASE,
+)
+_EVENT_DEP_HINTS = re.compile(
+    r"\b(?:from\s+receipt|from\s+the\s+date\s+of\s+(?:service|receipt)|upon\s+receipt|after\s+notice|from\s+the\s+date\s+of\s+this\s+order|hereof)\b",
+    re.IGNORECASE,
+)
+_RULE_HINTS = re.compile(r"\b(?:limitation|appeal\s+period|Section\s+69|Limitation\s+Act|statutory\s+period)\b", re.IGNORECASE)
+_HISTORICAL_HINTS = re.compile(
+    r"\b(?:purchased|bought|booked|paid\s+on|deposited\s+on|cancelled|vacated|handed\s+over|"
+    r"dated|agreement\s+dated|complaints?\s+dated|supplied|arose\s+on|filed\s+on|executed\s+on)\b",
+    re.IGNORECASE,
+)
+_CLAUSE_SPLIT_RE = re.compile(r"[;]|(?:\s+(?:and|whereas|while)\s+)", re.IGNORECASE)
 
 
 def normalize_date_string(raw: str) -> Optional[str]:
-    text = raw.strip()
-    for fmt in ("%d %B %Y", "%d %b %Y", "%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y"):
+    text = re.sub(r"(\d{1,2})(?:st|nd|rd|th)\b", r"\1", raw.strip(), flags=re.IGNORECASE)
+    text = text.replace("Sept ", "Sep ").replace(".", " " if re.search(r"[A-Za-z]", text) else ".").strip()
+    text = re.sub(r"\s+", " ", text)
+    for fmt in (
+        "%d %B %Y",
+        "%d %b %Y",
+        "%B %d, %Y",
+        "%B %d %Y",
+        "%b %d, %Y",
+        "%b %d %Y",
+        "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%d-%m-%Y",
+        "%d.%m.%Y",
+    ):
         try:
             dt = datetime.strptime(text, fmt).date()
             return dt.isoformat()
@@ -38,21 +71,56 @@ def normalize_date_string(raw: str) -> Optional[str]:
     return None
 
 
-def _classify_sentence_date(
-    sentence: str,
+def _extract_clause_window(sentence: str, start: int, end: int) -> str:
+    """Return the local clause containing [start:end] so mixed historical and future dates classify independently."""
+    clauses = _CLAUSE_SPLIT_RE.split(sentence)
+    offset = 0
+    for clause in clauses:
+        idx = sentence.find(clause, offset)
+        if idx == -1:
+            continue
+        c_end = idx + len(clause)
+        if idx <= start <= c_end or idx <= end <= c_end:
+            return clause.strip()
+        offset = c_end
+    w_start = max(0, start - 65)
+    w_end = min(len(sentence), end + 65)
+    return sentence[w_start:w_end]
+
+
+def _classify_clause_date(
+    clause: str,
+    full_sentence: str,
     normalized_iso: Optional[str],
     ref_date: date,
+    section_type: LegalSectionType,
     is_relative: bool = False,
 ) -> tuple[DateCategory, str, bool, Optional[str]]:
+    # Non-binding demand/argument sections never create binding compliance deadlines
+    if section_type in (LegalSectionType.RELIEF_CLAIMED, LegalSectionType.ARGUMENTS):
+        if normalized_iso and date.fromisoformat(normalized_iso) < ref_date:
+            return (
+                DateCategory.PAST_DATE,
+                "Historical date referenced in party's claim or submission.",
+                False,
+                None,
+            )
+        return (
+            DateCategory.UNCERTAIN_DATE,
+            "Date or timeline appears inside party's claimed relief or arguments rather than a binding court order.",
+            True,
+            "Check Final Order section to confirm whether the court adopted this timeline.",
+        )
+
     if is_relative:
-        if _EVENT_DEP_HINTS.search(sentence):
+        if _EVENT_DEP_HINTS.search(clause) or _EVENT_DEP_HINTS.search(full_sentence):
             return (
                 DateCategory.EVENT_DEPENDENT_DEADLINE,
-                "Deadline depends on a trigger event (e.g., date of receipt/service) not fixed in the text.",
+                "Deadline depends on a trigger event (e.g., date of receipt/service/order) not fixed as a calendar date.",
                 True,
-                "Verify actual date of receipt/service before counting days.",
+                "Verify actual trigger date of receipt/service/order before counting days.",
             )
-        if _RULE_HINTS.search(sentence):
+        if _RULE_HINTS.search(clause) or _RULE_HINTS.search(full_sentence):
             return (
                 DateCategory.RULE_INFERRED_DEADLINE,
                 "Time period references a statutory rule rather than a calendar date.",
@@ -76,11 +144,11 @@ def _classify_sentence_date(
 
     parsed_dt = date.fromisoformat(normalized_iso)
 
-    if _HEARING_HINTS.search(sentence):
+    if _HEARING_HINTS.search(clause):
         if parsed_dt >= ref_date:
             return (
                 DateCategory.FUTURE_HEARING_DATE,
-                "Sentence indicates a scheduled future court/compliance hearing.",
+                "Clause indicates a scheduled future court/compliance hearing.",
                 False,
                 None,
             )
@@ -91,7 +159,20 @@ def _classify_sentence_date(
             None,
         )
 
-    if _DEADLINE_HINTS.search(sentence) and not _HISTORICAL_HINTS.search(sentence):
+    # Check historical hints specifically on the local clause FIRST so mixed sentences classify both accurately
+    if _HISTORICAL_HINTS.search(clause) and not _DEADLINE_HINTS.search(clause):
+        return (
+            DateCategory.PAST_DATE,
+            "Historical event or transaction date mentioned in the facts/caption.",
+            False,
+            None,
+        )
+
+    if _DEADLINE_HINTS.search(clause) or (
+        parsed_dt >= ref_date
+        and section_type in (LegalSectionType.FINAL_ORDER, LegalSectionType.IMPORTANT_DATES)
+        and ("directed" in full_sentence.lower() or "comply" in full_sentence.lower() or "on or before" in full_sentence.lower())
+    ):
         if parsed_dt >= ref_date:
             return (
                 DateCategory.EXPLICIT_DEADLINE,
@@ -106,7 +187,7 @@ def _classify_sentence_date(
             "Verify with court or counsel whether compliance occurred or delay condonation applies.",
         )
 
-    if parsed_dt < ref_date or _HISTORICAL_HINTS.search(sentence):
+    if parsed_dt < ref_date:
         return (
             DateCategory.PAST_DATE,
             "Historical event or document issue date mentioned in the facts/caption.",
@@ -122,11 +203,21 @@ def _classify_sentence_date(
     )
 
 
+_CATEGORY_SORT_ORDER = {
+    DateCategory.EXPLICIT_DEADLINE: 0,
+    DateCategory.FUTURE_HEARING_DATE: 1,
+    DateCategory.EVENT_DEPENDENT_DEADLINE: 2,
+    DateCategory.RULE_INFERRED_DEADLINE: 3,
+    DateCategory.UNCERTAIN_DATE: 4,
+    DateCategory.PAST_DATE: 5,
+}
+
+
 def extract_deadlines_from_document(
     parsed_doc: ParsedDocument,
     reference_date: Optional[date] = None,
 ) -> DeadlineExtractionResult:
-    """Extract and classify dates and deadlines from a ParsedDocument with paragraph citations."""
+    """Extract and classify dates and deadlines per clause & section role with paragraph citations."""
     ref = reference_date or date.today()
     items: List[ExtractedDateItem] = []
     seen_keys: set[tuple[str, str]] = set()
@@ -135,7 +226,6 @@ def extract_deadlines_from_document(
     for para in parsed_doc.paragraphs:
         sentences = split_legal_sentences(para.original_text)
         for sent in sentences:
-            # 1. Explicit calendar dates
             for match in _EXPLICIT_DATE_RE.finditer(sent):
                 expr = match.group(1).strip()
                 norm = normalize_date_string(expr)
@@ -144,7 +234,10 @@ def extract_deadlines_from_document(
                     continue
                 seen_keys.add(key)
 
-                cat, reason, ext_req, ext_ref = _classify_sentence_date(sent, norm, ref, is_relative=False)
+                clause = _extract_clause_window(sent, match.start(), match.end())
+                cat, reason, ext_req, ext_ref = _classify_clause_date(
+                    clause, sent, norm, ref, para.section_type, is_relative=False
+                )
                 items.append(
                     ExtractedDateItem(
                         date_id=f"dt_{counter:03d}",
@@ -152,7 +245,7 @@ def extract_deadlines_from_document(
                         original_expression=expr,
                         normalized_date=norm,
                         category=cat,
-                        associated_event=sent[:140],
+                        associated_event=clause[:140],
                         surrounding_sentence=sent,
                         page_number=para.page_number,
                         paragraph_id=para.paragraph_id,
@@ -163,7 +256,6 @@ def extract_deadlines_from_document(
                 )
                 counter += 1
 
-            # 2. Relative / conditional periods (never compute fake calendar dates!)
             for match in _RELATIVE_PERIOD_RE.finditer(sent):
                 expr = match.group(1).strip()
                 key = (para.paragraph_id, expr.lower())
@@ -171,7 +263,10 @@ def extract_deadlines_from_document(
                     continue
                 seen_keys.add(key)
 
-                cat, reason, ext_req, ext_ref = _classify_sentence_date(sent, None, ref, is_relative=True)
+                clause = _extract_clause_window(sent, match.start(), match.end())
+                cat, reason, ext_req, ext_ref = _classify_clause_date(
+                    clause, sent, None, ref, para.section_type, is_relative=True
+                )
                 items.append(
                     ExtractedDateItem(
                         date_id=f"dt_{counter:03d}",
@@ -179,7 +274,7 @@ def extract_deadlines_from_document(
                         original_expression=expr,
                         normalized_date=None,
                         category=cat,
-                        associated_event=sent[:140],
+                        associated_event=clause[:140],
                         surrounding_sentence=sent,
                         page_number=para.page_number,
                         paragraph_id=para.paragraph_id,
@@ -190,6 +285,7 @@ def extract_deadlines_from_document(
                 )
                 counter += 1
 
+    items.sort(key=lambda it: (_CATEGORY_SORT_ORDER.get(it.category, 9), it.normalized_date or "9999-99-99"))
     return DeadlineExtractionResult(
         document_id=parsed_doc.document_id,
         reference_date=ref.isoformat(),

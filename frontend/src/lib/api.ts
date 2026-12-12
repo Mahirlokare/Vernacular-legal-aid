@@ -214,22 +214,46 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  getHealth: async () => {
+    const resp = await fetch(`${API_BASE}/api/v1/health`);
+    if (!resp.ok) throw new Error(`Backend unavailable (${resp.status})`);
+    return resp.json() as Promise<{
+      status: string;
+      readiness?: string;
+      llm_provider: string;
+      translation_provider: string;
+      embedding_provider: string;
+      degraded_reasons?: string[];
+    }>;
+  },
   getLanguages: () => fetch(`${API_BASE}/api/v1/languages`).then((r) => r.json() as Promise<LanguageInfo[]>),
   getPrivacyDisclosure: () => fetch(`${API_BASE}/api/v1/privacy/disclosure`).then((r) => r.json()),
   listDocuments: () => apiFetch<DocumentStatusItem[]>("/api/v1/documents"),
   uploadDocument: async (file: File) => {
     const fd = new FormData();
     fd.append("file", file);
-    return apiFetch<{ document_id: string; filename: string; status: string; message: string; page_count: number; ocr_pages: number[] }>(
-      "/api/v1/documents/upload",
-      { method: "POST", body: fd }
-    );
+    return apiFetch<{
+      document_id: string;
+      filename: string;
+      status: string;
+      message: string;
+      page_count: number;
+      ocr_pages: number[];
+      failed_pages?: number[];
+      warnings?: string[];
+    }>("/api/v1/documents/upload", { method: "POST", body: fd });
   },
   deleteDocument: (docId: string) =>
     apiFetch<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${docId}`, { method: "DELETE" }),
   getSummary: async (docId: string, language: string) => {
     if (docId === SAMPLE_DOC_ID) {
-      return { ...SAMPLE_SUMMARY, language };
+      const notes = [...SAMPLE_SUMMARY.uncertainties_and_missing_info];
+      if (language !== "en") {
+        notes.push(
+          "Static Sample Fixture is displayed in English when running without the FastAPI translation backend."
+        );
+      }
+      return { ...SAMPLE_SUMMARY, language, uncertainties_and_missing_info: notes };
     }
     return apiFetch<StructuredSummary>(`/api/v1/documents/${docId}/summary?language=${encodeURIComponent(language)}`);
   },
@@ -242,15 +266,26 @@ export const api = {
     );
   },
   askQuestion: async (payload: { question: string; document_id?: string | null; language: string; include_external_sources?: boolean }) => {
-    if (payload.document_id !== SAMPLE_DOC_ID) {
+    // For any user-uploaded document, NEVER fall back silently to sample fixtures or fake scores
+    if (payload.document_id && payload.document_id !== SAMPLE_DOC_ID) {
+      return await apiFetch<QAResponse>("/api/v1/qa/ask", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    }
+
+    // For general statutory lookup (no doc) try live FastAPI first, then optional Supabase external statutes
+    if (!payload.document_id) {
       try {
-        return await apiFetch<QAResponse>("/api/v1/qa/ask", { method: "POST", body: JSON.stringify(payload) });
+        return await apiFetch<QAResponse>("/api/v1/qa/ask", {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
       } catch (localErr) {
         if (!isSupabaseConfigured) throw localErr;
       }
     }
 
-    // Live Cloud Fallback via Supabase Edge Function (verified external statutes) + Sample Fixture match
     const qLower = payload.question.toLowerCase();
     const matchedSample =
       payload.document_id === SAMPLE_DOC_ID
@@ -264,7 +299,11 @@ export const api = {
       try {
         const res = await fetch(`${SUPABASE_URL}/functions/v1/external-sources-search`, {
           method: "POST",
-          headers: { "Content-Type": "application/json", apikey: SUPABASE_PUBLISHABLE_KEY },
+          headers: {
+            "Content-Type": "application/json",
+            apikey: SUPABASE_PUBLISHABLE_KEY,
+            Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
+          },
           body: JSON.stringify({ query: payload.question }),
         });
         if (res.ok) {
@@ -272,7 +311,7 @@ export const api = {
           externalHits = j.results || [];
         }
       } catch {
-        // ignore
+        // ignore network error in static preview
       }
     }
 
@@ -286,7 +325,7 @@ export const api = {
         original_source_text: p.original_text,
         source_url: "",
         source_type: "user_document",
-        relevance_score: 0.92,
+        relevance_score: 0.75,
       })),
       ...externalHits.slice(0, 2).map((h, idx) => ({
         citation_id: `ext_qa_${idx}`,
@@ -297,7 +336,7 @@ export const api = {
         original_source_text: `${h.act_name}, ${h.section_number} (${h.section_title}): ${h.section_text}`,
         source_url: h.source_url || "https://www.indiacode.nic.in",
         source_type: "external_legal_source",
-        relevance_score: 0.88,
+        relevance_score: 0.75,
       })),
     ];
 
@@ -317,28 +356,20 @@ export const api = {
       evidence_breakdown: {
         explicit_document_facts: matchedSample.map((p) => p.original_text),
         verified_external_sources: externalHits.slice(0, 2).map((h) => `${h.act_name} ${h.section_number}: ${h.section_text}`),
-        inferred_or_uncertain: [],
+        inferred_or_uncertain: [
+          payload.document_id === SAMPLE_DOC_ID
+            ? "Static Sample Fixture keyword preview mode (connect FastAPI backend for full RAG & verification)."
+            : "Supabase external statutory lookup mode (connect FastAPI backend for full grounded Q&A).",
+        ],
         cannot_be_determined: [],
       },
       citations,
-      grounding: citations.length > 0
-        ? {
-            original_answer: answerText,
-            verified_answer: answerText,
-            is_grounded: true,
-            insufficient_evidence: false,
-            requires_external_legal_info: externalHits.length > 0 && matchedSample.length === 0,
-            removed_claims: [],
-            citation_completeness: 1,
-            citation_correctness: 1,
-            citation_precision: 1,
-          }
-        : null,
+      grounding: null,
       possible_next_steps: [
         "Inspect the cited source paragraph(s) in the Evidence rail to verify exact wording.",
       ],
       disclaimer: SAMPLE_SUMMARY.disclaimer,
-      translation_engine: isSupabaseConfigured ? "supabase_cloud_statute_lookup" : "sample_fixture",
+      translation_engine: payload.document_id === SAMPLE_DOC_ID ? "sample_fixture_preview" : "supabase_statute_lookup",
     } as QAResponse;
   },
   extractDeadlines: async (docId: string) => {
@@ -382,6 +413,7 @@ export const api = {
         headers: {
           "Content-Type": "application/json",
           apikey: SUPABASE_PUBLISHABLE_KEY,
+          Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
         },
         body: JSON.stringify(payload),
       });
@@ -396,6 +428,7 @@ export const api = {
       headers: {
         "Content-Type": "application/json",
         apikey: SUPABASE_PUBLISHABLE_KEY,
+        Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
       },
       body: JSON.stringify({ query }),
     });

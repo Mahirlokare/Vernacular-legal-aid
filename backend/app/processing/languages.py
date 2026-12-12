@@ -18,7 +18,13 @@ SUPPORTED_LANGUAGES: Dict[str, LanguageInfo] = {
     "ta": LanguageInfo(code="ta", name="Tamil", native_name="தமிழ்", flores_code="tam_Taml"),
 }
 
-_MARATHI_HINTS = ("आहे", "आहेत", "नाही", "काय", "कधी", "रक्कम", "तुम्ही", "माझ्या", "दिला", "दिले", "मध्ये", "ळ")
+_MARATHI_HINTS = (
+    "आहे", "आहेत", "नाही", "नाहीत", "काय", "कधी", "कोणत्या", "किती",
+    "तुम्ही", "माझ्या", "दिला", "दिले", "दिली", "मध्ये", "ळ",
+    "रक्कम", "परतावा", "भरपाई", "तक्रारदार", "न्यायालयाने",
+    "सांगा", "होता", "होती", "होते", "यांनी", "यांना", "करण्यात",
+    "लागेल", "द्यावी", "द्यावे", "मुदत",
+)
 
 
 def validate_language(code: str) -> LanguageInfo:
@@ -38,7 +44,7 @@ def list_supported_languages() -> List[LanguageInfo]:
 
 
 def detect_language(text: str, hint: str | None = None) -> str:
-    """Detect language across supported scripts (Devanagari -> hi/mr, Tamil -> ta, Latin -> en)."""
+    """Detect language across supported scripts, handling code-mixed Indic+English queries."""
     if not text or not text.strip():
         return hint if hint in SUPPORTED_LANGUAGES else "en"
 
@@ -46,12 +52,16 @@ def detect_language(text: str, hint: str | None = None) -> str:
     tamil_count = sum(1 for ch in text if "\u0B80" <= ch <= "\u0BFF")
     latin_count = sum(1 for ch in text if ("a" <= ch.lower() <= "z"))
 
-    if tamil_count > max(devanagari_count, latin_count) and tamil_count >= 2:
+    # Any query with Tamil script (>= 2 chars), even code-mixed with English terms, is Tamil
+    if tamil_count >= 2 and tamil_count >= devanagari_count:
         return "ta"
-    if devanagari_count > latin_count and devanagari_count >= 2:
+
+    # Any query with Devanagari script (>= 2 chars), even code-mixed with English brands/acts
+    if devanagari_count >= 2:
         if hint == "mr" or any(word in text for word in _MARATHI_HINTS):
             return "mr"
         return "hi"
+
     if hint and hint in SUPPORTED_LANGUAGES and latin_count == 0:
         return hint
     return "en"

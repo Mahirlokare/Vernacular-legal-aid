@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -12,7 +14,22 @@ from slowapi.util import get_remote_address
 
 from app.api.v1 import auth, complaints, deadlines, documents, health, legal_aid, qa
 from app.config import get_settings
-from app.core.privacy import SafeRequestLoggingMiddleware
+from app.core.privacy import SafeRequestLoggingMiddleware, cleanup_expired_documents, safe_logger
+from app.core.services import get_qdrant_store, get_storage
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Validate security configuration and enforce document retention cleanup on startup."""
+    settings = get_settings()
+    settings.validate_runtime_security()
+    try:
+        removed = cleanup_expired_documents(get_storage(), get_qdrant_store())
+        if removed:
+            safe_logger.info("startup_retention_cleanup removed_documents=%s", removed)
+    except Exception as exc:
+        safe_logger.warning("startup_retention_cleanup skipped reason=%s", type(exc).__name__)
+    yield
 
 
 def create_app() -> FastAPI:
@@ -29,9 +46,10 @@ def create_app() -> FastAPI:
             "Document-grounded, citation-verified Indian legal assistance, "
             "judgment simplification, deadline extraction, and preliminary legal-aid checking."
         ),
-        version="1.0.0",
+        version="1.1.0",
         docs_url="/docs",
         redoc_url="/redoc",
+        lifespan=lifespan,
     )
     app.state.limiter = limiter
     app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)

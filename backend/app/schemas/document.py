@@ -18,6 +18,7 @@ class LegalSectionType(str, Enum):
     CASE_DETAILS = "case_details"
     FACTS = "facts"
     ISSUES = "issues"
+    RELIEF_CLAIMED = "relief_claimed"
     ARGUMENTS = "arguments"
     RELEVANT_LAWS = "relevant_laws"
     COURT_REASONING = "court_reasoning"
@@ -88,7 +89,11 @@ class ParsedDocument(BaseModel):
     filename: str
     page_count: int
     has_usable_text: bool
+    text_pages: List[int] = Field(default_factory=list)
     ocr_pages: List[int] = Field(default_factory=list)
+    failed_pages: List[int] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    detected_language: str = "en"
     paragraphs: List[ExtractedParagraph] = Field(default_factory=list)
     sections: List[DetectedSection] = Field(default_factory=list)
     errors: List[ExtractionError] = Field(default_factory=list)

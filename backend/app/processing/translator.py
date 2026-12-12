@@ -1,52 +1,77 @@
-"""Translation service with AI4Bharat IndicTrans2 adapter and CPU offline glossary fallback.
+"""Translation service with LLM-backed translation, cached IndicTrans2 adapter, and legal-entity preservation.
 
-Protects names, dates, currency amounts, legal sections, and case numbers so
-critical legal details are never altered during translation, and always links
-translated output back to the exact original text.
+Protects names, dates, currency amounts, statutory sections, and case numbers so
+critical legal details are never altered during translation, and surfaces clear
+warnings whenever an offline glossary approximation is active.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from abc import ABC, abstractmethod
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
+from langchain_core.prompts import ChatPromptTemplate
+
+from app.ai_core.llm_client import LLMClient
 from app.config import get_settings
 from app.processing.languages import SUPPORTED_LANGUAGES, detect_language, validate_language
 from app.schemas.chunk import TranslationResult
 
+_trans_logger = logging.getLogger("vernacular_legal_aid.translator")
+
+_MONTH_NAMES = (
+    "January|February|March|April|May|June|July|August|September|October|November|December|"
+    "Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec"
+)
 _PROTECTED_PATTERN = re.compile(
-    r"(?:Section\s+\d+(?:\([0-9A-Za-z]+\))?|Article\s+\d+|"
-    r"Consumer\s+Protection\s+Act,\s*\d{4}|Legal\s+Services\s+Authorities\s+Act,\s*\d{4}|"
-    r"Rs\.?\s*[\d,]+(?:\.\d+)?/-?|₹\s*[\d,]+(?:\.\d+)?|"
-    r"\b\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}\b|"
-    r"\b\d{4}-\d{2}-\d{2}\b|"
-    r"\b[A-Z]{2,}/\d+/\d+\b|\bINV-\d+\b|\b\d+%\b)",
+    rf"(?:(?:Section|Sec\.|Article|Art\.|Order|Rule)\s+\d+(?:\([0-9A-Za-z]+\))*|"
+    r"[A-Z][A-Za-z0-9,\s&()-]+Act,?\s*\d{4}|"
+    r"Rs\.?\s*[\d,]+(?:\.\d+)?(?:/-)?|₹\s*[\d,]+(?:\.\d+)?|"
+    rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTH_NAMES})\.?\s+\d{{4}}\b|"
+    rf"\b(?:{_MONTH_NAMES})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}\b|"
+    r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[./-]\d{1,2}[./-]\d{2,4}\b|"
+    r"\b(?:CC/\d+/\d+|INV-[A-Za-z0-9-]+|W\.?\s*P\.?\s*\(?[A-Za-z]*\)?\s*No\.?\s*[\d/]+(?:\s+of\s+\d{4})?|"
+    r"(?:Civil|Criminal)\s+Appeal\s+No\.?\s*[\d/]+(?:\s+of\s+\d{4})?)\b|"
+    r"\b\d+(?:\.\d+)?%)",
     re.IGNORECASE,
 )
 
-# Verified domain glossary for offline CPU mode & evaluation without neural weights
+# Expanded bilingual legal glossary for offline CPU mode when no LLM / neural weights are active
 _LEGAL_GLOSSARY_EN_TO_TARGET: Dict[str, Dict[str, str]] = {
     "hi": {
         "court": "न्यायालय",
         "commission": "आयोग",
         "judgment": "निर्णय",
+        "final order": "अंतिम आदेश",
         "order": "आदेश",
+        "relief claimed": "मांगी गई राहत",
         "complainant": "शिकायतकर्ता",
+        "petitioner": "याचिकाकर्ता",
+        "appellant": "अपीलकर्ता",
+        "respondent": "प्रतिवादी",
         "opposite party": "विपक्षी पक्ष",
+        "landlord": "मकान मालिक",
+        "tenant": "किरायेदार",
         "refund": "वापसी (रिफंड)",
         "compensation": "मुआवजा",
+        "damages": "हर्जाना",
         "litigation costs": "मुकदमे का खर्च",
+        "interest": "ब्याज",
+        "warranty": "वारंटी",
+        "deficiency in service": "सेवा में कमी",
+        "unfair trade practice": "अनुचित व्यापार व्यवहार",
+        "security deposit": "सुरक्षा जमा राशि",
+        "limitation period": "परिसीमा अवधि",
         "deadline": "अंतिम तिथि",
         "hearing": "सुनवाई",
         "notice": "नोटिस",
-        "security deposit": "सुरक्षा जमा राशि",
         "legal aid": "निःशुल्क विधिक सहायता",
         "evidence": "साक्ष्य",
-        "deficiency in service": "सेवा में कमी",
-        "unfair trade practice": "अनुचित व्यापार व्यवहार",
         "directed to pay": "भुगतान करने का निर्देश दिया गया",
         "partly allowed": "आंशिक रूप से स्वीकार किया गया",
+        "dismissed": "खारिज किया गया",
         "before": "से पहले",
         "within": "के भीतर",
         "days": "दिन",
@@ -56,22 +81,34 @@ _LEGAL_GLOSSARY_EN_TO_TARGET: Dict[str, Dict[str, str]] = {
         "court": "न्यायालय",
         "commission": "आयोग",
         "judgment": "निकाल",
+        "final order": "अंतिम आदेश",
         "order": "आदेश",
+        "relief claimed": "मागितलेला दिलासा",
         "complainant": "तक्रारदार",
+        "petitioner": "याचिकाकर्ता",
+        "appellant": "अपीलकर्ता",
+        "respondent": "प्रतिवादी",
         "opposite party": "विरुद्ध पक्ष",
+        "landlord": "घरमालक",
+        "tenant": "भाडेकरू",
         "refund": "परतावा",
         "compensation": "भरपाई",
+        "damages": "नुकसान भरपाई",
         "litigation costs": "खटल्याचा खर्च",
+        "interest": "व्याज",
+        "warranty": "वॉरंटी",
+        "deficiency in service": "सेवेतील त्रुटी",
+        "unfair trade practice": "अनुचित व्यापार पद्धती",
+        "security deposit": "सुरक्षा ठेव रक्कम",
+        "limitation period": "मुदत कालावधी",
         "deadline": "अंतिम मुदत",
         "hearing": "सुनावणी",
         "notice": "नोटीस",
-        "security deposit": "सुरक्षा ठेव रक्कम",
         "legal aid": "मोफत कायदेशीर मदत",
         "evidence": "पुरावा",
-        "deficiency in service": "सेवेतील त्रुटी",
-        "unfair trade practice": "अनुचित व्यापार पद्धती",
         "directed to pay": "भरण्याचे निर्देश दिले आहेत",
         "partly allowed": "अंशतः मंजूर",
+        "dismissed": "फेटाळण्यात आले",
         "before": "पूर्वी",
         "within": "आत",
         "days": "दिवस",
@@ -81,22 +118,34 @@ _LEGAL_GLOSSARY_EN_TO_TARGET: Dict[str, Dict[str, str]] = {
         "court": "நீதிமன்றம்",
         "commission": "ஆணையம்",
         "judgment": "தீர்ப்பு",
+        "final order": "இறுதி உத்தரவு",
         "order": "உத்தரவு",
+        "relief claimed": "கோரப்பட்ட நிவாரணம்",
         "complainant": "புகார்தாரர்",
+        "petitioner": "மனுதாரர்",
+        "appellant": "மேல்முறையீட்டாளர்",
+        "respondent": "எதிர்மனுதாரர்",
         "opposite party": "எதிர்மனுதாரர்",
+        "landlord": "வீட்டு உரிமையாளர்",
+        "tenant": "வாடகைதாரர்",
         "refund": "திரும்பப் பெறுதல்",
         "compensation": "இழப்பீடு",
+        "damages": "நஷ்டஈடு",
         "litigation costs": "வழக்குச் செலவு",
+        "interest": "வட்டி",
+        "warranty": "உத்தரவாதம்",
+        "deficiency in service": "சேவைக் குறைபாடு",
+        "unfair trade practice": "நியாயமற்ற வணிக நடைமுறை",
+        "security deposit": "பாதுகாப்பு வைப்புத்தொகை",
+        "limitation period": "காலவரம்பு",
         "deadline": "காலக்கெடு",
         "hearing": "விசாரணை",
         "notice": "அறிவிப்பு",
-        "security deposit": "பாதுகாப்பு வைப்புத்தொகை",
         "legal aid": "இலவச சட்ட உதவி",
         "evidence": "ஆதாரம்",
-        "deficiency in service": "சேவைக் குறைபாடு",
-        "unfair trade practice": "நியாயமற்ற வணிக நடைமுறை",
         "directed to pay": "செலுத்த உத்தரவிடப்பட்டது",
         "partly allowed": "பகுதியளவு அனுமதிக்கப்பட்டது",
+        "dismissed": "தள்ளுபடி செய்யப்பட்டது",
         "before": "முன்பு",
         "within": "உள்ளாக",
         "days": "நாட்கள்",
@@ -104,38 +153,127 @@ _LEGAL_GLOSSARY_EN_TO_TARGET: Dict[str, Dict[str, str]] = {
     },
 }
 
+# Rich Indic -> English query-term glossary so regional queries map onto English legal evidence
 _INDIC_TO_EN_KEYWORDS: Dict[str, str] = {
+    # Hindi
     "किराये": "rent",
+    "किराया": "rent",
     "सुरक्षा जमा": "security deposit",
+    "जमा राशि": "deposit amount",
     "राशि": "amount",
     "कितनी": "how much",
+    "कितने": "how much",
+    "कितना": "how much",
     "वापस": "refund",
-    "निर्णय": "judgment order",
+    "वापसी": "refund",
+    "रिफंड": "refund",
+    "निर्णय": "judgment final order",
+    "अंतिम आदेश": "final order",
+    "आदेश": "order directed",
     "अंतिम तिथि": "deadline",
+    "समय सीमा": "deadline",
     "तारीख": "date",
     "मुआवजा": "compensation",
+    "हर्जाना": "damages compensation",
+    "ब्याज": "interest",
     "खर्च": "litigation costs",
-    "भुगतान": "pay",
+    "भुगतान": "pay refund",
+    "देना": "pay",
+    "शिकायतकर्ता": "complainant",
+    "याचिकाकर्ता": "petitioner",
+    "प्रतिवादी": "respondent",
+    "विपक्षी पक्ष": "opposite party",
+    "पक्ष": "party",
     "क्या": "what",
     "कब": "when",
+    "कौन": "who",
+    "क्यों": "why",
     "कोर्ट": "court",
     "न्यायालय": "court",
     "आयोग": "commission",
     "नोटिस": "notice",
+    "वारंटी": "warranty",
+    "दोष": "defect",
+    "दोषपूर्ण": "defective",
+    "दस्तावेज़": "document",
+    "अपील": "appeal",
+    "खारिज": "dismissed",
+    "स्वीकार": "allowed",
+    "सुनवाई": "hearing",
+    "कानून": "law act section",
+    "धारा": "section",
+    "परिसीमा": "limitation",
+    "विधिक सहायता": "legal aid",
+    "मकान मालिक": "landlord",
+    "किरायेदार": "tenant",
+    # Marathi
     "रक्कम": "amount",
     "परतावा": "refund",
+    "नुकसान भरपाई": "compensation damages",
     "भरपाई": "compensation",
-    "मुदत": "deadline",
+    "मुदत": "deadline limitation",
+    "तक्रारदार": "complainant",
+    "विरुद्ध पक्ष": "opposite party",
+    "न्यायालयाने": "court",
+    "सुनावणी": "hearing",
+    "कायदा": "law act",
+    "कलम": "section",
+    "भाडे": "rent",
+    "ठेव": "deposit",
+    "काय": "what",
+    "कधी": "when",
+    "किती": "how much",
+    "कोणत्या": "which",
+    "खटल्याचा खर्च": "litigation costs",
+    "व्याज": "interest",
+    # Tamil
     "கட்டணம்": "amount",
-    "தீர்ப்பு": "judgment order",
+    "தொகை": "amount",
+    "திரும்பப் பெறுதல்": "refund",
+    "திரும்ப": "refund",
+    "தீர்ப்பு": "judgment final order",
+    "உத்தரவு": "order directed",
+    "இறுதி உத்தரவு": "final order",
     "இழப்பீடு": "compensation",
     "காலக்கெடு": "deadline",
+    "தேதி": "date",
     "அறிவிப்பு": "notice",
+    "நீதிமன்றம்": "court",
+    "ஆணையம்": "commission",
+    "புகார்தாரர்": "complainant",
+    "எதிர்மனுதாரர்": "opposite party respondent",
+    "மனுதாரர்": "petitioner",
+    "வழக்குச் செலவு": "litigation costs",
+    "வட்டி": "interest",
+    "விசாரணை": "hearing",
+    "சட்டம்": "law act",
+    "பிரிவு": "section",
+    "என்ன": "what",
+    "எப்போது": "when",
+    "எவ்வளவு": "how much",
+    "யார்": "who",
+    "பாதுகாப்பு வைப்புத்தொகை": "security deposit",
+    "வாடகை": "rent",
 }
+
+_TRANSLATION_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            "You are a precise Indian legal translator. Translate the text from {source_language} to {target_language}. "
+            "RULES: (1) Keep every placeholder token like __TERM_0__, __TERM_1__ completely unchanged in its exact spelling. "
+            "(2) Preserve all party names, statutory meanings, obligations, and negation faithfully without adding or omitting facts. "
+            "(3) Output ONLY the translated text with no commentary.",
+        ),
+        ("human", "{text}"),
+    ]
+)
+
+_INDICTRANS_CACHE: Dict[str, Tuple[Any, Any, Any]] = {}
 
 
 def protect_legal_entities(text: str) -> Tuple[str, Dict[str, str]]:
-    """Replace dates, legal sections, currency values, and IDs with placeholders."""
+    """Replace dates, statutory sections, currency values, and case/invoice IDs with placeholders."""
     mapping: Dict[str, str] = {}
     counter = 0
 
@@ -158,6 +296,26 @@ def restore_legal_entities(text: str, mapping: Dict[str, str]) -> str:
     return restored
 
 
+def _chunk_text_for_translation(text: str, max_chars: int = 800) -> List[str]:
+    if len(text) <= max_chars:
+        return [text]
+    sentences = re.split(r"(?<=[.!?।])\s+", text.strip())
+    batches: List[str] = []
+    cur: List[str] = []
+    cur_len = 0
+    for s in sentences:
+        if cur and cur_len + len(s) + 1 > max_chars:
+            batches.append(" ".join(cur))
+            cur = [s]
+            cur_len = len(s)
+        else:
+            cur.append(s)
+            cur_len += len(s) + 1
+    if cur:
+        batches.append(" ".join(cur))
+    return batches or [text]
+
+
 class BaseTranslator(ABC):
     engine_name: str
 
@@ -167,7 +325,7 @@ class BaseTranslator(ABC):
 
 
 class LocalGlossaryTranslator(BaseTranslator):
-    """Deterministic CPU-offline translator preserving all legal entities and linking original text."""
+    """Deterministic CPU-offline translator preserving legal entities and signaling fallback status."""
 
     engine_name = "glossary_fallback"
 
@@ -182,17 +340,24 @@ class LocalGlossaryTranslator(BaseTranslator):
                 source_language=source_lang,
                 target_language=target_lang,
                 translation_engine="identity",
+                is_fallback=False,
+                warning=None,
                 preserved_terms=[],
                 term_mappings={},
             )
 
         protected, mapping = protect_legal_entities(text)
         preserved_terms = list(mapping.values())
+        fallback_warning = (
+            "Offline glossary approximation used (configure LLM_PROVIDER or IndicTrans2 for full vernacular translation); "
+            "always verify exact wording against original English source citations."
+        )
 
         if target_lang == "en":
             translated = protected
             for indic_term, en_term in sorted(_INDIC_TO_EN_KEYWORDS.items(), key=lambda kv: -len(kv[0])):
-                translated = translated.replace(indic_term, en_term)
+                translated = translated.replace(indic_term, f" {en_term} ")
+            translated = re.sub(r"\s+", " ", translated).strip()
             translated = restore_legal_entities(translated, mapping)
             return TranslationResult(
                 original_text=text,
@@ -200,20 +365,32 @@ class LocalGlossaryTranslator(BaseTranslator):
                 source_language=source_lang,
                 target_language=target_lang,
                 translation_engine=self.engine_name,
+                is_fallback=True,
+                warning=fallback_warning,
                 preserved_terms=preserved_terms,
                 term_mappings=mapping,
             )
 
         glossary = _LEGAL_GLOSSARY_EN_TO_TARGET.get(target_lang, {})
-        # Exact refusal / sentence lookup first
         if text.strip() in glossary:
             translated_body = glossary[text.strip()]
-        else:
-            translated_body = protected
-            for en_phrase, target_phrase in sorted(glossary.items(), key=lambda kv: -len(kv[0])):
-                pattern = re.compile(rf"\b{re.escape(en_phrase)}\b", re.IGNORECASE)
-                translated_body = pattern.sub(target_phrase, translated_body)
-            translated_body = restore_legal_entities(translated_body, mapping)
+            return TranslationResult(
+                original_text=text,
+                translated_text=translated_body,
+                source_language=source_lang,
+                target_language=target_lang,
+                translation_engine=self.engine_name,
+                is_fallback=False,
+                warning=None,
+                preserved_terms=preserved_terms,
+                term_mappings=mapping,
+            )
+
+        translated_body = protected
+        for en_phrase, target_phrase in sorted(glossary.items(), key=lambda kv: -len(kv[0])):
+            pattern = re.compile(rf"\b{re.escape(en_phrase)}\b", re.IGNORECASE)
+            translated_body = pattern.sub(target_phrase, translated_body)
+        translated_body = restore_legal_entities(translated_body, mapping)
 
         return TranslationResult(
             original_text=text,
@@ -221,19 +398,21 @@ class LocalGlossaryTranslator(BaseTranslator):
             source_language=source_lang,
             target_language=target_lang,
             translation_engine=self.engine_name,
+            is_fallback=True,
+            warning=fallback_warning,
             preserved_terms=preserved_terms,
             term_mappings=mapping,
         )
 
 
-class IndicTrans2Translator(BaseTranslator):
-    """AI4Bharat IndicTrans2 translator (lazy-loaded) with graceful fallback if ML weights are unavailable."""
+class LLMTranslator(BaseTranslator):
+    """LangChain LLM-backed bidirectional legal translator with strict placeholder preservation."""
 
-    engine_name = "ai4bharat/indictrans2-dist-200M"
+    engine_name = "llm_translator"
 
-    def __init__(self) -> None:
+    def __init__(self, llm_client: Optional[LLMClient] = None) -> None:
+        self.llm = llm_client or LLMClient()
         self._fallback = LocalGlossaryTranslator()
-        self._loaded = False
 
     def translate(self, text: str, source_lang: str, target_lang: str) -> TranslationResult:
         validate_language(source_lang)
@@ -241,15 +420,86 @@ class IndicTrans2Translator(BaseTranslator):
         if source_lang == target_lang or not text.strip():
             return self._fallback.translate(text, source_lang, target_lang)
 
+        protected, mapping = protect_legal_entities(text)
+        src_name = SUPPORTED_LANGUAGES[source_lang].name
+        tgt_name = SUPPORTED_LANGUAGES[target_lang].name
+
+        out, engine, err = self.llm.invoke_prompt_safe(
+            _TRANSLATION_PROMPT,
+            {"source_language": src_name, "target_language": tgt_name, "text": protected},
+        )
+        if not out or err:
+            res = self._fallback.translate(text, source_lang, target_lang)
+            res.is_fallback = True
+            res.translation_engine = f"glossary_fallback (degraded: {err or 'empty_llm_output'})"
+            res.warning = err or res.warning
+            return res
+
+        restored = restore_legal_entities(out, mapping)
+        # Verify all critical entities survived translation; append notice if any placeholder was dropped
+        missing_tokens = [orig for tok, orig in mapping.items() if orig not in restored]
+        warning = (
+            f"Note: Please verify protected entities ({', '.join(missing_tokens)}) against the original source."
+            if missing_tokens
+            else None
+        )
+        return TranslationResult(
+            original_text=text,
+            translated_text=restored,
+            source_language=source_lang,
+            target_language=target_lang,
+            translation_engine=f"llm:{engine}",
+            is_fallback=False,
+            warning=warning,
+            preserved_terms=list(mapping.values()),
+            term_mappings=mapping,
+        )
+
+
+class IndicTrans2Translator(BaseTranslator):
+    """Cached AI4Bharat IndicTrans2 translator with chunking, IndicProcessor support, and honest fallback."""
+
+    engine_name = "ai4bharat/indictrans2-dist-200M"
+
+    def __init__(self) -> None:
+        self._fallback = LocalGlossaryTranslator()
+
+    @staticmethod
+    def _load_cached(model_id: str) -> Tuple[Any, Any, Any]:
+        if model_id in _INDICTRANS_CACHE:
+            return _INDICTRANS_CACHE[model_id]
+        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
+        model = AutoModelForSeq2SeqLM.from_pretrained(model_id, trust_remote_code=True)
+        ip = None
+        try:
+            from IndicTransToolkit.processor import IndicProcessor
+
+            ip = IndicProcessor(inference=True)
+        except Exception:
+            ip = None
+        _INDICTRANS_CACHE[model_id] = (tokenizer, model, ip)
+        return tokenizer, model, ip
+
+    def translate(self, text: str, source_lang: str, target_lang: str) -> TranslationResult:
+        validate_language(source_lang)
+        validate_language(target_lang)
+        if source_lang == target_lang or not text.strip():
+            return self._fallback.translate(text, source_lang, target_lang)
+
+        settings = get_settings()
         try:
             import torch  # noqa: F401
-            from transformers import AutoModelForSeq2SeqLM, AutoTokenizer  # noqa: F401
-        except ImportError:
+            import transformers  # noqa: F401
+        except ImportError as exc:
+            if settings.strict_provider_errors:
+                raise RuntimeError("TRANSLATION_PROVIDER=indictrans2 but torch/transformers not installed.") from exc
             res = self._fallback.translate(text, source_lang, target_lang)
+            res.is_fallback = True
             res.translation_engine = "glossary_fallback (indictrans2 ML dependencies not installed)"
             return res
 
-        settings = get_settings()
         src_flores = SUPPORTED_LANGUAGES[source_lang].flores_code
         tgt_flores = SUPPORTED_LANGUAGES[target_lang].flores_code
         model_id = (
@@ -259,32 +509,48 @@ class IndicTrans2Translator(BaseTranslator):
         )
         protected, mapping = protect_legal_entities(text)
         try:
-            tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=True)
-            model = AutoModelForSeq2SeqLM.from_pretrained(model_id, trust_remote_code=True)
-            tagged = f"{src_flores} {tgt_flores} {protected}"
-            inputs = tokenizer(tagged, return_tensors="pt", truncation=True, max_length=512)
-            outputs = model.generate(**inputs, max_new_tokens=512, num_beams=4)
-            decoded = tokenizer.batch_decode(outputs, skip_special_tokens=True)[0]
-            restored = restore_legal_entities(decoded, mapping)
+            tokenizer, model, ip = self._load_cached(model_id)
+            chunks = _chunk_text_for_translation(protected, max_chars=700)
+            decoded_parts: List[str] = []
+            for chunk in chunks:
+                batch = ip.preprocess_batch([chunk], src_lang=src_flores, tgt_lang=tgt_flores) if ip else [f"{src_flores} {tgt_flores} {chunk}"]
+                inputs = tokenizer(batch, return_tensors="pt", padding=True, truncation=True, max_length=512)
+                outputs = model.generate(**inputs, max_new_tokens=512, num_beams=4)
+                raw_out = tokenizer.batch_decode(outputs, skip_special_tokens=True)
+                if ip:
+                    raw_out = ip.postprocess_batch(raw_out, lang=tgt_flores)
+                decoded_parts.append(raw_out[0])
+            restored = restore_legal_entities(" ".join(decoded_parts).strip(), mapping)
             return TranslationResult(
                 original_text=text,
                 translated_text=restored,
                 source_language=source_lang,
                 target_language=target_lang,
                 translation_engine=model_id,
+                is_fallback=False,
+                warning=None,
                 preserved_terms=list(mapping.values()),
                 term_mappings=mapping,
             )
-        except Exception:
+        except Exception as exc:
+            _trans_logger.warning("indictrans2_failed error_type=%s", type(exc).__name__)
+            if settings.strict_provider_errors:
+                raise RuntimeError(f"IndicTrans2 translation failed: {type(exc).__name__}") from exc
             res = self._fallback.translate(text, source_lang, target_lang)
-            res.translation_engine = "glossary_fallback (indictrans2 runtime fallback)"
+            res.is_fallback = True
+            res.translation_engine = f"glossary_fallback (degraded: {type(exc).__name__})"
             return res
 
 
 def get_translator() -> BaseTranslator:
     settings = get_settings()
-    if settings.translation_provider == "indictrans2":
+    prov = settings.translation_provider.strip().lower()
+    if prov == "indictrans2":
         return IndicTrans2Translator()
+    if prov == "llm":
+        return LLMTranslator()
+    if prov == "auto" and LLMClient().is_llm_configured():
+        return LLMTranslator()
     return LocalGlossaryTranslator()
 
 

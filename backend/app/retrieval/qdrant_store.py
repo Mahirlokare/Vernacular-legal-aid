@@ -71,6 +71,16 @@ class QdrantStore:
                         distance=Distance.COSINE,
                     ),
                 )
+            else:
+                info = self.client.get_collection(name)
+                vectors_cfg = getattr(info.config.params, "vectors", None)
+                existing_dim = getattr(vectors_cfg, "size", None)
+                if existing_dim is not None and int(existing_dim) != int(self.embeddings.dimension):
+                    raise RuntimeError(
+                        f"Qdrant collection '{name}' dimension ({existing_dim}) mismatches active "
+                        f"embedding provider '{self.embeddings.provider_name}' ({self.embeddings.dimension}). "
+                        "Run scripts/reset_index.py to rebuild collections for the new embedding dimension."
+                    )
 
     def reset_collections(self, include_user_docs: bool = True, include_external: bool = True) -> None:
         targets = []
@@ -99,6 +109,7 @@ class QdrantStore:
                 "page_numbers": meta.page_numbers,
                 "paragraph_id": meta.primary_paragraph_id,
                 "paragraph_ids": meta.paragraph_ids,
+                "paragraph_spans": [sp.model_dump() for sp in meta.paragraph_spans],
                 "section_heading": meta.section_heading,
                 "section_type": meta.section_type.value,
                 "original_text": chunk.original_text,
@@ -106,6 +117,7 @@ class QdrantStore:
                 "source_url": meta.source_url,
                 "language": meta.language,
                 "legal_citations": meta.legal_citations,
+                "embedding_provider": self.embeddings.provider_name,
                 "source_type": "user_document",
             }
             points.append(
@@ -126,19 +138,31 @@ class QdrantStore:
         vectors = self.embeddings.embed_documents(texts)
         points: List[PointStruct] = []
         for rec, vec in zip(records, vectors):
+            para_id = rec.get("paragraph_id", rec["chunk_id"])
+            page_num = int(rec.get("page_number", 1))
+            sec_type = rec.get("section_type", "relevant_laws")
             payload = {
                 "document_id": rec["document_id"],
                 "owner_id": "public_verified",
                 "chunk_id": rec["chunk_id"],
-                "page_number": int(rec.get("page_number", 1)),
-                "paragraph_id": rec.get("paragraph_id", rec["chunk_id"]),
+                "page_number": page_num,
+                "paragraph_id": para_id,
+                "paragraph_spans": [
+                    {
+                        "paragraph_id": para_id,
+                        "page_number": page_num,
+                        "text": rec["original_text"],
+                        "section_type": sec_type,
+                    }
+                ],
                 "section_heading": rec.get("section_heading"),
-                "section_type": rec.get("section_type", "relevant_laws"),
+                "section_type": sec_type,
                 "original_text": rec["original_text"],
                 "document_type": rec.get("document_type", "statute"),
                 "source_url": rec.get("source_url", "https://www.indiacode.nic.in"),
                 "language": rec.get("language", "en"),
                 "legal_citations": rec.get("legal_citations", []),
+                "embedding_provider": self.embeddings.provider_name,
                 "source_type": "external_legal_source",
             }
             points.append(
@@ -160,6 +184,25 @@ class QdrantStore:
         )
         self.client.delete(collection_name=USER_DOCS_COLLECTION, points_selector=flt)
 
+    def _scroll_all(self, collection_name: str, scroll_filter: Optional[Filter] = None, batch_size: int = 250) -> List[RetrievedPassage]:
+        passages: List[RetrievedPassage] = []
+        offset = None
+        while True:
+            records, next_offset = self.client.scroll(
+                collection_name=collection_name,
+                scroll_filter=scroll_filter,
+                limit=batch_size,
+                offset=offset,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for r in records:
+                passages.append(self._payload_to_passage(r.payload or {}))
+            if next_offset is None or not records:
+                break
+            offset = next_offset
+        return passages
+
     def fetch_user_passages(
         self,
         owner_id: str,
@@ -171,24 +214,10 @@ class QdrantStore:
             must.append(FieldCondition(key="document_id", match=MatchAny(any=document_ids)))
         if section_types:
             must.append(FieldCondition(key="section_type", match=MatchAny(any=section_types)))
-
-        records, _ = self.client.scroll(
-            collection_name=USER_DOCS_COLLECTION,
-            scroll_filter=Filter(must=must),
-            limit=500,
-            with_payload=True,
-            with_vectors=False,
-        )
-        return [self._payload_to_passage(r.payload or {}) for r in records]
+        return self._scroll_all(USER_DOCS_COLLECTION, scroll_filter=Filter(must=must))
 
     def fetch_external_passages(self) -> List[RetrievedPassage]:
-        records, _ = self.client.scroll(
-            collection_name=EXTERNAL_SOURCES_COLLECTION,
-            limit=500,
-            with_payload=True,
-            with_vectors=False,
-        )
-        return [self._payload_to_passage(r.payload or {}) for r in records]
+        return self._scroll_all(EXTERNAL_SOURCES_COLLECTION)
 
     def search_semantic(
         self,
@@ -230,6 +259,7 @@ class QdrantStore:
             document_id=str(payload.get("document_id", "")),
             page_number=int(payload.get("page_number", 1)),
             paragraph_id=str(payload.get("paragraph_id", "")),
+            paragraph_spans=list(payload.get("paragraph_spans") or []),
             section_heading=payload.get("section_heading"),
             section_type=str(payload.get("section_type", "unknown")),
             original_text=str(payload.get("original_text", "")),
