@@ -25,7 +25,7 @@ def test_health_endpoints() -> None:
         assert body["service"] == "vernacular-legal-aid"
         assert "providers" in body
         assert "degraded_reasons" in body
-        assert body["readiness"] in {"ready", "degraded_offline"}
+        assert body["readiness"] in {"ready", "ready_local_neural", "degraded_offline"}
 
 
 def test_session_token_expiry_and_tamper_rejection() -> None:

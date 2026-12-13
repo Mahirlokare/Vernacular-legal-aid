@@ -1,15 +1,17 @@
-"""OCR support for scanned PDF pages using PyMuPDF rendering and Tesseract OCR."""
+"""OCR support for scanned PDF pages using image preprocessing, Tesseract OCR, and offline RapidOCR fallback."""
 
 from __future__ import annotations
 
+import importlib.util
 import io
+import os
 import shutil
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Tuple
+from typing import Any, Callable, List, Optional, Tuple
 
 import pymupdf
 import pytesseract
-from PIL import Image
+from PIL import Image, ImageFilter, ImageOps
 from pytesseract import Output
 
 from app.config import get_settings
@@ -25,12 +27,101 @@ class OcrBlock:
 
 OcrCallable = Callable[[Image.Image, int], Tuple[List[OcrBlock], Optional[ExtractionError]]]
 
+_RAPIDOCR_ENGINE: Any = None
+
 
 def is_tesseract_available(tesseract_cmd: str = "") -> bool:
     """Return True if a Tesseract binary is configured or found on PATH."""
     if tesseract_cmd:
-        return shutil.which(tesseract_cmd) is not None or bool(tesseract_cmd and __import__("os").path.exists(tesseract_cmd))
+        return shutil.which(tesseract_cmd) is not None or os.path.exists(tesseract_cmd)
     return shutil.which("tesseract") is not None
+
+
+def is_rapidocr_available() -> bool:
+    """Return True if offline rapidocr_onnxruntime is installed."""
+    return bool(importlib.util.find_spec("rapidocr_onnxruntime"))
+
+
+def _get_rapidocr_engine() -> Any:
+    global _RAPIDOCR_ENGINE
+    if _RAPIDOCR_ENGINE is None:
+        from rapidocr_onnxruntime import RapidOCR
+
+        _RAPIDOCR_ENGINE = RapidOCR()
+    return _RAPIDOCR_ENGINE
+
+
+def _preprocess_for_ocr(image: Image.Image) -> Image.Image:
+    """Normalize contrast and sharpness on faded/skewed legal scans before OCR."""
+    gray = ImageOps.grayscale(image)
+    contrasted = ImageOps.autocontrast(gray, cutoff=1)
+    sharpened = contrasted.filter(ImageFilter.SHARPEN)
+    return sharpened.convert("RGB")
+
+
+def _rapidocr_fallback(image: Image.Image, page_number: int) -> Tuple[List[OcrBlock], Optional[ExtractionError]]:
+    try:
+        import numpy as np
+
+        engine = _get_rapidocr_engine()
+        arr = np.array(image)
+        result, _elapse = engine(arr)
+    except Exception as exc:
+        return [], ExtractionError(
+            page_number=page_number,
+            stage="ocr",
+            message=f"Offline RapidOCR failed on page {page_number}: {exc}",
+        )
+
+    if not result:
+        return [], None
+
+    # Sort detected OCR lines top-to-bottom, left-to-right and group closely-spaced lines into paragraphs
+    lines_with_coords: List[Tuple[float, float, float, float, str, float]] = []
+    for item in result:
+        box, txt, score = item[0], str(item[1] or "").strip(), float(item[2] or 0.0)
+        if not txt or not box:
+            continue
+        xs = [float(pt[0]) for pt in box]
+        ys = [float(pt[1]) for pt in box]
+        lines_with_coords.append((min(ys), min(xs), max(xs), max(ys), txt, round(score * 100.0, 2)))
+
+    lines_with_coords.sort(key=lambda r: (round(r[0] / 12.0), r[1]))
+    blocks: List[OcrBlock] = []
+    cur_lines: List[str] = []
+    cur_confs: List[float] = []
+    cur_box = [1e9, 1e9, 0.0, 0.0]
+    prev_y: Optional[float] = None
+
+    def _flush() -> None:
+        if not cur_lines:
+            return
+        avg_c = round(sum(cur_confs) / len(cur_confs), 2) if cur_confs else None
+        blocks.append(
+            OcrBlock(
+                text=" ".join(cur_lines).strip(),
+                bbox=BoundingBox(x0=cur_box[0], y0=cur_box[1], x1=cur_box[2], y1=cur_box[3]),
+                confidence=avg_c,
+            )
+        )
+        cur_lines.clear()
+        cur_confs.clear()
+        cur_box[0], cur_box[1], cur_box[2], cur_box[3] = 1e9, 1e9, 0.0, 0.0
+
+    for y0, x0, x1, y1, txt, conf in lines_with_coords:
+        line_h = max(8.0, y1 - y0)
+        if prev_y is not None and (y0 - prev_y) > line_h * 1.9:
+            _flush()
+        cur_lines.append(txt)
+        cur_confs.append(conf)
+        cur_box[0] = min(cur_box[0], x0)
+        cur_box[1] = min(cur_box[1], y0)
+        cur_box[2] = max(cur_box[2], x1)
+        cur_box[3] = max(cur_box[3], y1)
+        prev_y = y1
+    _flush()
+
+    return blocks, None
 
 
 def _default_tesseract_ocr(image: Image.Image, page_number: int) -> Tuple[List[OcrBlock], Optional[ExtractionError]]:
@@ -43,8 +134,8 @@ def _default_tesseract_ocr(image: Image.Image, page_number: int) -> Tuple[List[O
             page_number=page_number,
             stage="ocr",
             message=(
-                "Scanned page requires OCR, but Tesseract binary was not found on PATH. "
-                "Install Tesseract OCR or configure TESSERACT_CMD in .env."
+                "Scanned page requires OCR, and neither Tesseract nor RapidOCR succeeded. "
+                "Install Tesseract OCR or rapidocr-onnxruntime."
             ),
         )
 
@@ -104,13 +195,25 @@ def _default_tesseract_ocr(image: Image.Image, page_number: int) -> Tuple[List[O
 def run_ocr_on_page(
     page: pymupdf.Page,
     page_number: int,
-    dpi: int = 300,
+    dpi: int = 250,
     ocr_fn: Optional[OcrCallable] = None,
 ) -> Tuple[List[OcrBlock], ExtractionMethod, Optional[ExtractionError]]:
-    """Render a PyMuPDF page to a PIL Image and extract OCR blocks."""
+    """Render a PyMuPDF page, preprocess scan contrast, and extract OCR blocks via Tesseract or RapidOCR."""
     pix = page.get_pixmap(dpi=dpi)
-    image = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
-    fn = ocr_fn or _default_tesseract_ocr
-    method = ExtractionMethod.CUSTOM_OCR if ocr_fn is not None else ExtractionMethod.TESSERACT_OCR
-    blocks, error = fn(image, page_number)
-    return blocks, method, error
+    raw_img = Image.open(io.BytesIO(pix.tobytes("png"))).convert("RGB")
+    if ocr_fn is not None:
+        blocks, error = ocr_fn(raw_img, page_number)
+        return blocks, ExtractionMethod.CUSTOM_OCR, error
+
+    proc_img = _preprocess_for_ocr(raw_img)
+    settings = get_settings()
+    if is_tesseract_available(settings.tesseract_cmd):
+        blocks, error = _default_tesseract_ocr(proc_img, page_number)
+        return blocks, ExtractionMethod.TESSERACT_OCR, error
+
+    if is_rapidocr_available():
+        blocks, error = _rapidocr_fallback(proc_img, page_number)
+        return blocks, ExtractionMethod.RAPIDOCR, error
+
+    blocks, error = _default_tesseract_ocr(proc_img, page_number)
+    return blocks, ExtractionMethod.TESSERACT_OCR, error

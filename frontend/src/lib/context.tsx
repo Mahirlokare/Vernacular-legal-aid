@@ -57,11 +57,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (savedDoc) setActiveDocIdState(savedDoc);
     }
     ensureSessionToken()
-      .then(() => {
-        setSessionReady(true);
-        return refreshDocuments();
-      })
-      .catch(() => setSessionReady(false));
+      .then(() => setSessionReady(true))
+      .catch(() => setSessionReady(true))
+      .finally(() => {
+        refreshDocuments();
+      });
   }, [refreshDocuments]);
 
   return (

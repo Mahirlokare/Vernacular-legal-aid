@@ -1,5 +1,15 @@
 import { isSupabaseConfigured, SUPABASE_PUBLISHABLE_KEY, SUPABASE_URL } from "./supabase";
 import {
+  answerBrowserQuestion,
+  buildBrowserSummary,
+  deleteBrowserDocument,
+  extractBrowserComplaintFacts,
+  extractBrowserDeadlines,
+  getBrowserDocument,
+  listBrowserDocuments,
+  parsePdfInBrowser,
+} from "./browserPdfEngine";
+import {
   SAMPLE_COMPLAINT_FACTS,
   SAMPLE_DEADLINES,
   SAMPLE_DOC_ID,
@@ -11,6 +21,30 @@ export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 const TOKEN_STORAGE_KEY = "nyayasetu_session_token";
+const BROWSER_REMINDERS_KEY = "nyayasetu_browser_reminders_v1";
+
+let _backendHealthCache: { ok: boolean; checkedAt: number } | null = null;
+
+export async function isBackendReachable(): Promise<boolean> {
+  if (_backendHealthCache && Date.now() - _backendHealthCache.checkedAt < 15000) {
+    return _backendHealthCache.ok;
+  }
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), 1800) : null;
+  try {
+    const resp = await fetch(`${API_BASE}/api/v1/health`, {
+      signal: ctrl?.signal,
+    });
+    const ok = resp.ok;
+    _backendHealthCache = { ok, checkedAt: Date.now() };
+    return ok;
+  } catch {
+    _backendHealthCache = { ok: false, checkedAt: Date.now() };
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export interface LanguageInfo {
   code: string;
@@ -303,24 +337,53 @@ export const api = {
   },
   getLanguages: () => fetch(`${API_BASE}/api/v1/languages`).then((r) => r.json() as Promise<LanguageInfo[]>),
   getPrivacyDisclosure: () => fetch(`${API_BASE}/api/v1/privacy/disclosure`).then((r) => r.json()),
-  listDocuments: () => apiFetch<DocumentStatusItem[]>("/api/v1/documents"),
-  uploadDocument: async (file: File) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    return apiFetch<{
-      document_id: string;
-      filename: string;
-      status: string;
-      message: string;
-      page_count: number;
-      ocr_pages: number[];
-      failed_pages?: number[];
-      warnings?: string[];
-    }>("/api/v1/documents/upload", { method: "POST", body: fd });
+  listDocuments: async (): Promise<DocumentStatusItem[]> => {
+    const browserDocs = listBrowserDocuments();
+    if (!(await isBackendReachable())) {
+      return browserDocs;
+    }
+    try {
+      const serverDocs = await apiFetch<DocumentStatusItem[]>("/api/v1/documents");
+      const seen = new Set(serverDocs.map((d) => d.document_id));
+      return [...serverDocs, ...browserDocs.filter((d) => !seen.has(d.document_id))];
+    } catch {
+      return browserDocs;
+    }
   },
-  deleteDocument: (docId: string) =>
-    apiFetch<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${docId}`, { method: "DELETE" }),
+  uploadDocument: async (file: File) => {
+    if (await isBackendReachable()) {
+      try {
+        const fd = new FormData();
+        fd.append("file", file);
+        return await apiFetch<{
+          document_id: string;
+          filename: string;
+          status: string;
+          message: string;
+          page_count: number;
+          ocr_pages: number[];
+          failed_pages?: number[];
+          warnings?: string[];
+        }>("/api/v1/documents/upload", { method: "POST", body: fd });
+      } catch (err) {
+        // Only fall back to browser engine on network outage, never bypass real PDF validation errors
+        if (err instanceof Error && !err.message.includes("Unable to reach")) {
+          throw err;
+        }
+      }
+    }
+    return parsePdfInBrowser(file);
+  },
+  deleteDocument: async (docId: string) => {
+    if (docId.startsWith("doc_browser_")) {
+      return { deleted: deleteBrowserDocument(docId), document_id: docId };
+    }
+    return apiFetch<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${docId}`, { method: "DELETE" });
+  },
   getSummary: async (docId: string, language: string) => {
+    if (docId.startsWith("doc_browser_")) {
+      return buildBrowserSummary(docId, language);
+    }
     if (docId === SAMPLE_DOC_ID) {
       const notes = [...SAMPLE_SUMMARY.uncertainties_and_missing_info];
       if (language !== "en") {
@@ -333,6 +396,11 @@ export const api = {
     return apiFetch<StructuredSummary>(`/api/v1/documents/${docId}/summary?language=${encodeURIComponent(language)}`);
   },
   getParagraphs: async (docId: string, page?: number) => {
+    if (docId.startsWith("doc_browser_")) {
+      const bDoc = getBrowserDocument(docId);
+      if (!bDoc) throw new Error("Document not found in browser workspace.");
+      return page ? bDoc.paragraphs.filter((p) => p.page_number === page) : bDoc.paragraphs;
+    }
     if (docId === SAMPLE_DOC_ID) {
       return page ? SAMPLE_PARAGRAPHS.filter((p) => p.page_number === page) : SAMPLE_PARAGRAPHS;
     }
@@ -341,7 +409,10 @@ export const api = {
     );
   },
   askQuestion: async (payload: { question: string; document_id?: string | null; language: string; include_external_sources?: boolean }) => {
-    // For any user-uploaded document, NEVER fall back silently to sample fixtures or fake scores
+    if (payload.document_id && payload.document_id.startsWith("doc_browser_")) {
+      return answerBrowserQuestion(payload.document_id, payload.question, payload.language);
+    }
+    // For any backend-uploaded document, NEVER fall back silently to sample fixtures or fake scores
     if (payload.document_id && payload.document_id !== SAMPLE_DOC_ID) {
       return await apiFetch<QAResponse>("/api/v1/qa/ask", {
         method: "POST",
@@ -448,6 +519,9 @@ export const api = {
     } as QAResponse;
   },
   extractDeadlines: async (docId: string) => {
+    if (docId.startsWith("doc_browser_")) {
+      return extractBrowserDeadlines(docId);
+    }
     if (docId === SAMPLE_DOC_ID) {
       return {
         document_id: SAMPLE_DOC_ID,
@@ -461,13 +535,39 @@ export const api = {
       { method: "POST", body: JSON.stringify({ document_id: docId }) }
     );
   },
-  confirmReminder: (payload: { document_id: string; date_id?: string | null; title: string; reminder_date: string; notes: string; confirmed: boolean }) =>
-    apiFetch<ReminderItem>("/api/v1/deadlines/reminders/confirm", {
+  confirmReminder: async (payload: { document_id: string; date_id?: string | null; title: string; reminder_date: string; notes: string; confirmed: boolean }) => {
+    if (payload.document_id.startsWith("doc_browser_")) {
+      if (!payload.confirmed) throw new Error("Explicit user confirmation is required.");
+      const item: ReminderItem = {
+        reminder_id: `br_rem_${Date.now()}`,
+        owner_id: "browser_session",
+        document_id: payload.document_id,
+        date_id: payload.date_id || null,
+        title: payload.title,
+        reminder_date: payload.reminder_date,
+        notes: payload.notes,
+        confirmed_at: new Date().toISOString(),
+      };
+      if (typeof window !== "undefined") {
+        const cur = JSON.parse(window.localStorage.getItem(BROWSER_REMINDERS_KEY) || "[]") as ReminderItem[];
+        cur.push(item);
+        window.localStorage.setItem(BROWSER_REMINDERS_KEY, JSON.stringify(cur));
+      }
+      return item;
+    }
+    return apiFetch<ReminderItem>("/api/v1/deadlines/reminders/confirm", {
       method: "POST",
       body: JSON.stringify(payload),
-    }),
-  listReminders: (docId?: string) =>
-    apiFetch<ReminderItem[]>(`/api/v1/deadlines/reminders${docId ? `?document_id=${encodeURIComponent(docId)}` : ""}`),
+    });
+  },
+  listReminders: async (docId?: string): Promise<ReminderItem[]> => {
+    if (docId && docId.startsWith("doc_browser_")) {
+      if (typeof window === "undefined") return [];
+      const cur = JSON.parse(window.localStorage.getItem(BROWSER_REMINDERS_KEY) || "[]") as ReminderItem[];
+      return cur.filter((r) => r.document_id === docId);
+    }
+    return apiFetch<ReminderItem[]>(`/api/v1/deadlines/reminders${docId ? `?document_id=${encodeURIComponent(docId)}` : ""}`);
+  },
   checkLegalAid: async (payload: {
     state_or_ut: string;
     court_forum: string;
@@ -511,6 +611,9 @@ export const api = {
     return resp.json() as Promise<{ query: string; results: Array<Record<string, string>> }>;
   },
   extractComplaintFacts: async (docId: string): Promise<ExtractedComplaintFacts> => {
+    if (docId.startsWith("doc_browser_")) {
+      return extractBrowserComplaintFacts(docId);
+    }
     if (docId === SAMPLE_DOC_ID) {
       return {
         document_id: SAMPLE_DOC_ID,

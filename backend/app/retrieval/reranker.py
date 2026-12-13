@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import re
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Set
@@ -116,10 +117,25 @@ class CrossEncoderReranker(BaseReranker):
 
         pairs = [(query, p.original_text) for p in passages]
         scores = self._model.predict(pairs)
-        scored = [
-            p.model_copy(update={"rerank_score": round(float(sc), 4)})
-            for p, sc in zip(passages, scores)
-        ]
+        q_lower = query.lower()
+        asks_claimed = any(k in q_lower for k in ("relief claimed", "relief sought", "prayer", "prayed", "demanded", "claimed"))
+        asks_order = any(k in q_lower for k in ("order", "decide", "decision", "awarded", "directed", "direction", "directions", "pay", "refund", "reimburse", "compensation"))
+
+        scored = []
+        for p, raw_sc in zip(passages, scores):
+            # Convert raw CrossEncoder logit to smooth (0, 1) and apply legal section guardrails
+            base = 1.0 / (1.0 + math.exp(-max(-12.0, min(12.0, float(raw_sc)))))
+            bonus = 0.0
+            if asks_claimed and p.section_type == "relief_claimed":
+                bonus += 0.20
+            elif asks_order:
+                if p.section_type == "final_order":
+                    bonus += 0.22
+                    if re.search(r"(?:^|\n|\s)[1-9]\.\s+|\bdirected\s+to\s+(?:refund|pay|reimburse)\b", p.original_text, re.IGNORECASE):
+                        bonus += 0.14
+                elif p.section_type == "relief_claimed":
+                    bonus -= 0.18
+            scored.append(p.model_copy(update={"rerank_score": round(base + bonus, 4)}))
         scored.sort(key=lambda x: x.rerank_score, reverse=True)
         return scored[:top_k]
 

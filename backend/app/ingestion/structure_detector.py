@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import List, Tuple
 
-from app.schemas.document import DetectedSection, ExtractedParagraph, LegalSectionType
+from app.schemas.document import DetectedSection, ExtractedParagraph, LegalDocumentType, LegalSectionType
 
 _OPT_NUM = r"(?:(?:section\s+)?[0-9IVX]+[\.\)]\s+)?"
 
@@ -21,7 +21,11 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
             rf"^{_OPT_NUM}(?:in\s+the\s+(?:supreme|high|district|civil|consumer|national|state)|"
             r"before\s+the|case\s+(?:no|details)|complaint\s+no|miscellaneous\s+application|"
             r"civil\s+appeal\s+no|writ\s+petition|cause\s+title|memo\s+of\s+parties|"
-            r"between|versus|vs\.?|parties|coram)\b",
+            r"first\s+information\s+report|f\.?i\.?r\.?\s+no|police\s+station|"
+            r"legal\s+notice|noticee|informant|details\s+of\s+accused|"
+            r"leave\s+and\s+license|rent\s+agreement|lease\s+deed|"
+            r"landlord|licensor|lessor|tenant|licensee|lessee|schedule\s+of\s+property|"
+            r"between|versus|vs\.?|parties|coram|subject|re)\b[:\-]?",
             re.IGNORECASE,
         ),
         0.92,
@@ -31,6 +35,8 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
         re.compile(
             rf"^{_OPT_NUM}(?:(?:brief\s+)?facts(?:\s+of\s+the\s+case)?|background(?:\s+and\s+facts)?|case\s+background|"
             r"factual\s+(?:matrix|background)|particulars\s+of\s+(?:the\s+)?dispute|"
+            r"occurrence\s+of\s+offence|brief\s+contents\s+of\s+(?:f\.?i\.?r\.?|complaint)|"
+            r"under\s+instructions|terms\s+and\s+conditions|monthly\s+rent|license\s+fee|security\s+deposit|"
             r"case\s+of\s+the\s+(?:complainant|petitioner|appellant|plaintiff))\b[:\-]?",
             re.IGNORECASE,
         ),
@@ -86,7 +92,7 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
         LegalSectionType.RELEVANT_LAWS,
         re.compile(
             rf"^{_OPT_NUM}(?:relevant\s+laws?(?:\s+and\s+sections?)?|statutory\s+provisions?|"
-            r"applicable\s+laws?|legal\s+framework|provisions\s+considered)\b[:\-]?",
+            r"act\s+and\s+sections?|applicable\s+laws?|legal\s+framework|provisions\s+considered)\b[:\-]?",
             re.IGNORECASE,
         ),
         0.93,
@@ -94,7 +100,7 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
     (
         LegalSectionType.COURT_REASONING,
         re.compile(
-            rf"^{_OPT_NUM}(?:court\s+reasoning|reasons?|reasoning|analysis|discussion|"
+            rf"^{_OPT_NUM}(?:court\s+reasoning|reasons?|reasoning|analysis|discussion|ratio\s+decidendi|"
             r"evaluation\s+of\s+evidence|consideration(?:\s+and\s+reasoning)?|observations?)\b[:\-]?",
             re.IGNORECASE,
         ),
@@ -103,7 +109,8 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
     (
         LegalSectionType.IMPORTANT_DATES,
         re.compile(
-            rf"^{_OPT_NUM}(?:important\s+dates?(?:\s+and\s+compliance)?|deadlines?|"
+            rf"^{_OPT_NUM}(?:important\s+dates?(?:\s+and\s+compliance)?|deadlines?|lock-?in\s+period|"
+            r"termination(?:\s+and\s+notice)?(?:\s+period)?|notice\s+period|action\s+taken|"
             r"compliance\s+(?:period|schedule|timeline)|next\s+(?:date\s+of\s+hearing|listing))\b[:\-]?",
             re.IGNORECASE,
         ),
@@ -114,7 +121,7 @@ _HEADING_PATTERNS: List[Tuple[LegalSectionType, re.Pattern[str], float]] = [
         re.compile(
             rf"^{_OPT_NUM}(?:final\s+order|operative\s+(?:order|part|portion)|"
             r"order(?:\s+and\s+judgment)?|judgment|decision|disposition|"
-            r"conclusion(?:\s+and\s+order)?|directions?|result|held|demand\s+and\s+timeline)\b[:\-]?",
+            r"conclusion(?:\s+and\s+order)?|directions?|result|held|demand\s+and\s+timeline|take\s+notice)\b[:\-]?",
             re.IGNORECASE,
         ),
         0.95,
@@ -262,3 +269,24 @@ def detect_legal_structure(
             sections[-1].paragraph_ids.append(para.paragraph_id)
 
     return updated, sections
+
+
+def classify_legal_document_type(paragraphs: List[ExtractedParagraph]) -> LegalDocumentType:
+    """Dynamically classify legal genre (judgment, consumer order, legal notice, FIR, rental, headingless)."""
+    if not paragraphs:
+        return LegalDocumentType.GENERAL_LEGAL
+    if all(p.section_type == LegalSectionType.UNKNOWN for p in paragraphs):
+        return LegalDocumentType.HEADINGLESS_ORDER
+
+    full_low = "\n".join(p.original_text.lower() for p in paragraphs[:35])
+    if any(k in full_low for k in ("first information report", "fir no", "police station", "cognizable offence", "informant", "accused")):
+        return LegalDocumentType.FIR_REPORT
+    if any(k in full_low for k in ("legal notice", "under instructions from", "you are hereby called upon", "noticee", "demand and timeline")):
+        return LegalDocumentType.LEGAL_NOTICE
+    if any(k in full_low for k in ("leave and license", "rent agreement", "rental agreement", "lease deed", "licensor", "licensee", "landlord", "monthly rent", "lock-in period")):
+        return LegalDocumentType.RENTAL_AGREEMENT
+    if any(k in full_low for k in ("consumer disputes redressal", "consumer complaint", "consumer protection act", "opposite party")):
+        return LegalDocumentType.CONSUMER_ORDER
+    if any(k in full_low for k in ("high court", "supreme court", "writ petition", "civil appeal", "judgment", "coram")):
+        return LegalDocumentType.COURT_JUDGMENT
+    return LegalDocumentType.GENERAL_LEGAL

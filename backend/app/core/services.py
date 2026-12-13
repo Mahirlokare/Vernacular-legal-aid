@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 from app.ai_core.qa_engine import GroundedQAEngine
 from app.config import Settings, get_settings
 from app.core.storage import AppStorage
-from app.ingestion.ocr import is_tesseract_available
+from app.ingestion.ocr import is_rapidocr_available, is_tesseract_available
 from app.retrieval.hybrid_retriever import HybridRetriever
 from app.retrieval.qdrant_store import QdrantStore
 from app.schemas.document import ParsedDocument
@@ -55,7 +55,11 @@ def get_provider_diagnostics(settings: Optional[Settings] = None) -> Dict[str, A
 
     trans_prov = cfg.translation_provider.strip().lower()
     transformers_installed = bool(importlib.util.find_spec("transformers") and importlib.util.find_spec("torch"))
-    if trans_prov == "indictrans2":
+    if trans_prov == "nllb_local":
+        trans_ready = transformers_installed and bool(importlib.util.find_spec("sentencepiece"))
+        if not trans_ready:
+            degraded.append("TRANSLATION_PROVIDER=nllb_local requires torch, transformers, and sentencepiece.")
+    elif trans_prov == "indictrans2":
         trans_ready = transformers_installed
         if not transformers_installed:
             degraded.append("TRANSLATION_PROVIDER=indictrans2 but torch/transformers are not installed.")
@@ -65,21 +69,36 @@ def get_provider_diagnostics(settings: Optional[Settings] = None) -> Dict[str, A
             degraded.append("TRANSLATION_PROVIDER=llm but no active LLM key is configured.")
     else:
         trans_ready = False
-        degraded.append("Using glossary_fallback translation; configure LLM or IndicTrans2 for full vernacular accuracy.")
+        degraded.append("Using English-preserved fallback; configure nllb_local, LLM, or IndicTrans2 for regional translation.")
 
-    ocr_ready = is_tesseract_available(cfg.tesseract_cmd)
+    tesseract_ready = is_tesseract_available(cfg.tesseract_cmd)
+    rapidocr_ready = is_rapidocr_available()
+    ocr_ready = tesseract_ready or rapidocr_ready
     if not ocr_ready:
-        degraded.append("Tesseract OCR binary not found on PATH; scanned image PDFs will require TESSERACT_CMD.")
+        degraded.append("Neither Tesseract OCR nor RapidOCR is available; scanned image PDFs require OCR setup.")
 
-    readiness = "ready" if (llm_ready and emb_ready and trans_ready) else "degraded_offline"
+    if llm_ready and emb_ready and trans_ready:
+        readiness = "ready"
+    elif emb_ready and rerank_ready and trans_ready and ocr_ready:
+        readiness = "ready_local_neural"
+    else:
+        readiness = "degraded_offline"
+
     return {
         "readiness": readiness,
         "providers": {
             "llm": {"configured": llm_prov, "active": llm_ready, "model": cfg.gemini_model if llm_prov == "gemini" else cfg.openai_model if llm_prov == "openai" else "extractive_grounded"},
             "embeddings": {"configured": emb_prov, "active": emb_ready, "model": cfg.embedding_model if emb_ready else "local_lightweight_768d"},
             "reranker": {"configured": rerank_prov, "active": rerank_ready, "model": cfg.reranker_model if rerank_ready else "heuristic"},
-            "translation": {"configured": trans_prov, "active": trans_ready},
-            "ocr": {"available": ocr_ready},
+            "translation": {
+                "configured": trans_prov,
+                "active": trans_ready,
+                "model": cfg.nllb_model if trans_prov == "nllb_local" else cfg.indictrans_en_indic_model if trans_prov == "indictrans2" else trans_prov,
+            },
+            "ocr": {
+                "available": ocr_ready,
+                "engine": "tesseract" if tesseract_ready else "rapidocr" if rapidocr_ready else "none",
+            },
         },
         "degraded_reasons": degraded,
     }

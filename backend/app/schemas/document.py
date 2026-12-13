@@ -11,7 +11,18 @@ from pydantic import BaseModel, Field
 class ExtractionMethod(str, Enum):
     PYMUPDF = "pymupdf"
     TESSERACT_OCR = "tesseract_ocr"
+    RAPIDOCR = "rapidocr"
     CUSTOM_OCR = "custom_ocr"
+
+
+class LegalDocumentType(str, Enum):
+    CONSUMER_ORDER = "consumer_order"
+    COURT_JUDGMENT = "court_judgment"
+    LEGAL_NOTICE = "legal_notice"
+    FIR_REPORT = "fir_report"
+    RENTAL_AGREEMENT = "rental_agreement"
+    HEADINGLESS_ORDER = "headingless_order"
+    GENERAL_LEGAL = "general_legal"
 
 
 class LegalSectionType(str, Enum):
@@ -91,6 +102,7 @@ class ParsedDocument(BaseModel):
     filename: str
     page_count: int
     has_usable_text: bool
+    document_type: LegalDocumentType = LegalDocumentType.GENERAL_LEGAL
     text_pages: List[int] = Field(default_factory=list)
     ocr_pages: List[int] = Field(default_factory=list)
     failed_pages: List[int] = Field(default_factory=list)

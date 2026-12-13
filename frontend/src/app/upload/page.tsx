@@ -63,11 +63,7 @@ export default function UploadPage() {
       setFile(null);
       await refreshDocuments();
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? `${err.message}. Note: Private PDF parsing runs on the FastAPI backend (localhost:8000), or you can explore the Sample Judgment right now.`
-          : "Upload failed."
-      );
+      setError(err instanceof Error ? err.message : "Upload failed.");
     } finally {
       setBusy(false);
     }

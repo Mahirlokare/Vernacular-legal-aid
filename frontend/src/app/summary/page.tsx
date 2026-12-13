@@ -40,7 +40,7 @@ function SummaryContent() {
 
   const handleDownload = async () => {
     if (!docId) return;
-    if (docId === SAMPLE_DOC_ID && summary) {
+    if ((docId === SAMPLE_DOC_ID || docId.startsWith("doc_browser_")) && summary) {
       const lines = summary.sections.map(
         (s) => `${s.title}\n${s.translated_content || s.content}\n`
       );

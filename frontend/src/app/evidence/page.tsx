@@ -56,12 +56,14 @@ function EvidenceContent() {
   const visible = paragraphs.filter((p) => {
     if (pageFilter !== "all" && String(p.page_number) !== pageFilter) return false;
     if (sectionFilter !== "all" && p.section_type !== sectionFilter) return false;
-    if (
-      searchText.trim() &&
-      !p.original_text.toLowerCase().includes(searchText.toLowerCase()) &&
-      !p.paragraph_id.toLowerCase().includes(searchText.toLowerCase())
-    ) {
-      return false;
+    const queryTokens = searchText.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (queryTokens.length > 0) {
+      const haystack = `${p.original_text} ${p.paragraph_id} ${p.section_type.replaceAll("_", " ")} ${
+        p.section_heading || ""
+      } page ${p.page_number}`.toLowerCase();
+      if (!queryTokens.every((tok) => haystack.includes(tok))) {
+        return false;
+      }
     }
     return true;
   });

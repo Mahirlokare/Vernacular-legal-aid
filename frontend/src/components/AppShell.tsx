@@ -44,12 +44,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { language, setLanguage, activeDocId, setActiveDocId, documents, sessionReady } = useAppContext();
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [backendStatus, setBackendStatus] = useState<"checking" | "online" | "offline">("checking");
+  const [backendStatus, setBackendStatus] = useState<"checking" | "online" | "neural" | "offline">("checking");
 
   useEffect(() => {
     api
       .getHealth()
-      .then(() => setBackendStatus("online"))
+      .then((h) => setBackendStatus(h.readiness === "ready" || h.readiness === "ready_local_neural" ? "neural" : "online"))
       .catch(() => setBackendStatus("offline"));
   }, []);
 
@@ -219,14 +219,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <span>Analysis API</span>
           <span
             className={`font-semibold ${
-              backendStatus === "online"
-                ? "text-[var(--status-verified)]"
-                : backendStatus === "offline"
-                ? "text-[var(--status-caution)]"
-                : "text-[var(--ink-muted)]"
+              backendStatus === "checking" ? "text-[var(--ink-muted)]" : "text-[var(--status-verified)]"
             }`}
           >
-            {backendStatus === "online" ? "Connected" : backendStatus === "offline" ? "Preview Only" : "Checking"}
+            {backendStatus === "neural"
+              ? "Local Neural Ready"
+              : backendStatus === "online"
+              ? "Backend Connected"
+              : backendStatus === "offline"
+              ? "Browser PDF Active"
+              : "Checking"}
           </span>
         </div>
       </div>

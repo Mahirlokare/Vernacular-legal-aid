@@ -1,8 +1,11 @@
 """Application settings loaded from environment variables."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import List
+
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -62,6 +65,7 @@ class Settings(BaseSettings):
     reranker_model: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 
     translation_provider: str = "glossary_fallback"
+    nllb_model: str = "facebook/nllb-200-distilled-600M"
     indictrans_en_indic_model: str = "ai4bharat/indictrans2-en-indic-dist-200M"
     indictrans_indic_en_model: str = "ai4bharat/indictrans2-indic-en-dist-200M"
 

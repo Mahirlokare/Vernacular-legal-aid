@@ -12,7 +12,7 @@ from app.processing.languages import validate_language
 from app.processing.translator import translate_text
 from app.schemas.citation import Citation
 from app.schemas.deadline import DateCategory
-from app.schemas.document import ExtractedParagraph, LegalSectionType, ParsedDocument
+from app.schemas.document import ExtractedParagraph, LegalDocumentType, LegalSectionType, ParsedDocument
 from app.schemas.qa import DisclaimerBlock, StructuredSummary, SummarySection
 from app.schemas.retrieval import RetrievedPassage
 from app.tools.deadline_extractor import extract_deadlines_from_document
@@ -99,10 +99,26 @@ def _build_practical_meaning_text(
     findings_sec: Optional[SummarySection],
     deadline_items: List[Any],
     full_text: str,
+    doc_type: LegalDocumentType = LegalDocumentType.GENERAL_LEGAL,
 ) -> str:
-    """Synthesize a plain-language citizen guide without copying Final Order verbatim."""
+    """Synthesize a plain-language citizen guide tailored to legal genre without copying Final Order verbatim."""
     parts: List[str] = []
-    if order_sec:
+    if doc_type == LegalDocumentType.LEGAL_NOTICE:
+        parts.append(
+            "In practical terms: This is a pre-litigation Legal Notice (a formal demand, not a binding court order). "
+            "If you received it, verify the sender's demand amount and response timeline before replying or settling."
+        )
+    elif doc_type == LegalDocumentType.FIR_REPORT:
+        parts.append(
+            "In practical terms: This is a First Information Report (FIR) registering police investigation details—it is not a conviction or court judgment. "
+            "Check the listed sections, informant/accused entries, and consult an advocate or DLSA for anticipatory bail or legal aid."
+        )
+    elif doc_type == LegalDocumentType.RENTAL_AGREEMENT:
+        parts.append(
+            "In practical terms: This is a Rental / Leave & License agreement setting contractual obligations (rent, security deposit, lock-in, and termination notice). "
+            "Verify notice periods and deposit-refund conditions before vacating or renewing."
+        )
+    elif order_sec:
         order_body = order_sec.content
         lower_order = order_body.lower()
         if "partly allowed" in lower_order:
@@ -454,7 +470,13 @@ def summarize_parsed_document(
                 if all(c.paragraph_id != cit.paragraph_id for c in practical_cits):
                     practical_cits.append(cit)
 
-        practical_text = _build_practical_meaning_text(order_sec, findings_sec, deadline_res.items, full_doc_text)
+        practical_text = _build_practical_meaning_text(
+            order_sec,
+            findings_sec,
+            deadline_res.items,
+            full_doc_text,
+            doc_type=getattr(parsed_doc, "document_type", LegalDocumentType.GENERAL_LEGAL),
+        )
         sections.append(
             SummarySection(
                 key="practical_meaning",

@@ -329,6 +329,7 @@ _TRANSLATION_PROMPT = ChatPromptTemplate.from_messages(
 )
 
 _INDICTRANS_CACHE: Dict[str, Tuple[Any, Any, Any]] = {}
+_NLLB_CACHE: Dict[str, Tuple[Any, Any]] = {}
 
 
 def protect_legal_entities(text: str) -> Tuple[str, Dict[str, str]]:
@@ -601,9 +602,99 @@ class IndicTrans2Translator(BaseTranslator):
             return res
 
 
+class NLLBLocalTranslator(BaseTranslator):
+    """Cached local CPU neural translator using Meta's NLLB-200 distilled 600M across EN/HI/MR/TA."""
+
+    engine_name = "facebook/nllb-200-distilled-600M"
+
+    def __init__(self, model_id: Optional[str] = None) -> None:
+        self.model_id = model_id or get_settings().nllb_model
+        self._fallback = LocalGlossaryTranslator()
+
+    @staticmethod
+    def _load_cached(model_id: str) -> Tuple[Any, Any]:
+        if model_id in _NLLB_CACHE:
+            return _NLLB_CACHE[model_id]
+        from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(model_id)
+        model = AutoModelForSeq2SeqLM.from_pretrained(model_id)
+        model.eval()
+        _NLLB_CACHE[model_id] = (tokenizer, model)
+        return tokenizer, model
+
+    def translate(self, text: str, source_lang: str, target_lang: str) -> TranslationResult:
+        validate_language(source_lang)
+        validate_language(target_lang)
+        if source_lang == target_lang or not text.strip():
+            return self._fallback.translate(text, source_lang, target_lang)
+
+        settings = get_settings()
+        try:
+            import torch  # noqa: F401
+            import transformers  # noqa: F401
+        except ImportError as exc:
+            if settings.strict_provider_errors:
+                raise RuntimeError("TRANSLATION_PROVIDER=nllb_local requires torch and transformers.") from exc
+            res = self._fallback.translate(text, source_lang, target_lang)
+            res.is_fallback = True
+            res.translation_engine = "translation_unavailable_english_preserved (nllb dependencies missing)"
+            return res
+
+        src_flores = SUPPORTED_LANGUAGES[source_lang].flores_code
+        tgt_flores = SUPPORTED_LANGUAGES[target_lang].flores_code
+        protected, mapping = protect_legal_entities(text)
+        try:
+            import torch
+
+            tokenizer, model = self._load_cached(self.model_id)
+            tokenizer.src_lang = src_flores
+            forced_bos_token_id = tokenizer.convert_tokens_to_ids(tgt_flores)
+            chunks = _chunk_text_for_translation(protected, max_chars=480)
+            decoded_parts: List[str] = []
+            with torch.no_grad():
+                for chunk in chunks:
+                    inputs = tokenizer(chunk, return_tensors="pt", truncation=True, max_length=512)
+                    outputs = model.generate(
+                        **inputs,
+                        forced_bos_token_id=forced_bos_token_id,
+                        max_new_tokens=384,
+                        num_beams=2,
+                    )
+                    decoded_parts.append(tokenizer.batch_decode(outputs, skip_special_tokens=True)[0])
+            restored = restore_legal_entities(" ".join(decoded_parts).strip(), mapping)
+            missing_tokens = [orig for orig in mapping.values() if orig not in restored]
+            warn = (
+                f"Verify preserved legal values ({', '.join(missing_tokens)}) against English source citations."
+                if missing_tokens
+                else None
+            )
+            return TranslationResult(
+                original_text=text,
+                translated_text=restored,
+                source_language=source_lang,
+                target_language=target_lang,
+                translation_engine=self.model_id,
+                is_fallback=False,
+                warning=warn,
+                preserved_terms=list(mapping.values()),
+                term_mappings=mapping,
+            )
+        except Exception as exc:
+            _trans_logger.warning("nllb_local_failed error_type=%s", type(exc).__name__)
+            if settings.strict_provider_errors:
+                raise RuntimeError(f"NLLB local translation failed: {type(exc).__name__}") from exc
+            res = self._fallback.translate(text, source_lang, target_lang)
+            res.is_fallback = True
+            res.translation_engine = f"translation_unavailable_english_preserved (degraded: {type(exc).__name__})"
+            return res
+
+
 def get_translator() -> BaseTranslator:
     settings = get_settings()
     prov = settings.translation_provider.strip().lower()
+    if prov == "nllb_local":
+        return NLLBLocalTranslator()
     if prov == "indictrans2":
         return IndicTrans2Translator()
     if prov == "llm":

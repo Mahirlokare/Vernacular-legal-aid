@@ -10,7 +10,7 @@ from typing import Dict, List, Optional, Tuple
 import pymupdf
 
 from app.ingestion.ocr import OcrCallable, run_ocr_on_page
-from app.ingestion.structure_detector import detect_legal_structure
+from app.ingestion.structure_detector import classify_legal_document_type, detect_legal_structure
 from app.ingestion.validator import validate_pdf_bytes
 from app.processing.languages import detect_language
 from app.schemas.document import (
@@ -18,6 +18,7 @@ from app.schemas.document import (
     ExtractedParagraph,
     ExtractionError,
     ExtractionMethod,
+    LegalDocumentType,
     ParsedDocument,
 )
 
@@ -238,6 +239,53 @@ def _sort_blocks_reading_order(blocks: List[tuple], page_width: float) -> List[t
     return top_spanning + left_col + right_col + bottom_spanning
 
 
+def _extract_tables_as_blocks(page: pymupdf.Page) -> Tuple[List[tuple], List[Tuple[float, float, float, float]]]:
+    """Detect structured tables via PyMuPDF find_tables() and return (pseudo_blocks, table_bboxes)."""
+    table_blocks: List[tuple] = []
+    table_bboxes: List[Tuple[float, float, float, float]] = []
+    try:
+        finder = page.find_tables()
+        tables = getattr(finder, "tables", None) or []
+    except Exception:
+        return [], []
+
+    for tbl in tables:
+        try:
+            bbox = tuple(float(v) for v in tbl.bbox)
+            rows = tbl.extract() or []
+        except Exception:
+            continue
+        non_empty_rows = []
+        for row in rows:
+            cells = [
+                normalize_currency_glyphs(re.sub(r"\s+", " ", str(cell or "")).strip())
+                for cell in row
+            ]
+            if any(cells):
+                non_empty_rows.append(" | ".join(c for c in cells if c))
+        if len(non_empty_rows) < 2:
+            continue
+        x0, y0, x1, y1 = bbox
+        row_step = max(10.0, (y1 - y0) / max(1, len(non_empty_rows)))
+        for idx, row_text in enumerate(non_empty_rows):
+            ry0 = y0 + idx * row_step
+            ry1 = min(y1, ry0 + row_step)
+            table_blocks.append((x0, ry0, x1, ry1, row_text, idx, 0))
+        table_bboxes.append(bbox)
+    return table_blocks, table_bboxes
+
+
+def _block_inside_any_table(blk: tuple, table_bboxes: List[Tuple[float, float, float, float]]) -> bool:
+    if not table_bboxes:
+        return False
+    cx = (float(blk[0]) + float(blk[2])) * 0.5
+    cy = (float(blk[1]) + float(blk[3])) * 0.5
+    for tx0, ty0, tx1, ty1 in table_bboxes:
+        if (tx0 - 2.0) <= cx <= (tx1 + 2.0) and (ty0 - 2.0) <= cy <= (ty1 + 2.0):
+            return True
+    return False
+
+
 def _find_repeated_margin_keys(
     pages_raw_blocks: List[Tuple[List[tuple], float, float]]
 ) -> set[str]:
@@ -294,12 +342,17 @@ def parse_pdf_document(
         for page_idx in range(page_count):
             page = doc[page_idx]
             rect = page.rect
-            raw_blocks = [
+            tbl_blocks, tbl_bboxes = _extract_tables_as_blocks(page)
+            text_blocks = [
                 blk
                 for blk in page.get_text("blocks")
-                if len(blk) >= 7 and blk[6] == 0 and _clean_block_text(blk[4])
+                if len(blk) >= 7
+                and blk[6] == 0
+                and _clean_block_text(blk[4])
+                and not _block_inside_any_table(blk, tbl_bboxes)
             ]
-            raw_pages_data.append((raw_blocks, float(rect.width), float(rect.height)))
+            combined_blocks = text_blocks + tbl_blocks
+            raw_pages_data.append((combined_blocks, float(rect.width), float(rect.height)))
 
         repeated_margins = _find_repeated_margin_keys(raw_pages_data)
 
@@ -407,12 +460,14 @@ def parse_pdf_document(
     detected_lang = detect_language(sample_text) if sample_text.strip() else "en"
 
     paragraphs, sections = detect_legal_structure(paragraphs)
+    doc_type = classify_legal_document_type(paragraphs)
 
     parsed = ParsedDocument(
         document_id=document_id,
         filename=safe_name,
         page_count=page_count,
         has_usable_text=has_usable_text,
+        document_type=doc_type,
         text_pages=text_pages,
         ocr_pages=ocr_pages,
         failed_pages=failed_pages,
