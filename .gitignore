@@ -29,3 +29,12 @@ wandb/
 # OS
 .DS_Store
 Thumbs.db
+
+
+
+# Backend runtime data and local test uploads
+backend/data/storage/
+
+# Temporary source-code backups
+*_backup.py
+*_before_cooldown_backup.py

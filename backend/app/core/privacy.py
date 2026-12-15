@@ -1,3 +1,4 @@
+
 """Privacy safeguards: metadata-only safe request logging, retention cleanup, and full document purge."""
 
 from __future__ import annotations
@@ -75,22 +76,42 @@ def cleanup_expired_documents(storage: AppStorage, qstore: QdrantStore) -> int:
 
 def get_privacy_disclosure() -> dict:
     settings = get_settings()
-    uses_external_llm = settings.llm_provider.lower() in {"gemini", "openai"}
+    primary = settings.llm_provider.strip().lower()
+
+    external_providers = []
+    if primary == "gemini" and settings.gemini_api_key.strip():
+        external_providers.append("gemini (primary)")
+    elif primary == "openai" and (
+        settings.openai_api_key.strip() or settings.openai_base_url.strip()
+    ):
+        external_providers.append("openai (primary)")
+    elif primary == "groq" and settings.groq_api_key.strip():
+        external_providers.append("groq (primary)")
+
+    if primary != "groq" and settings.groq_api_key.strip() and primary in {
+        "gemini", "openai"
+    }:
+        external_providers.append("groq (fallback)")
+
+    uses_external_llm = bool(external_providers)
+    provider_description = ", ".join(external_providers) if uses_external_llm else "none"
+
     return {
         "retention_hours": settings.data_retention_hours,
         "max_upload_mb": settings.max_upload_mb,
         "logs_sensitive_content": False,
         "owner_isolation_enabled": True,
-        "external_llm_provider": settings.llm_provider,
+        "external_llm_provider": provider_description,
         "sends_passages_to_external_api": uses_external_llm,
         "disclosure_message": (
             f"Uploaded PDFs and extracted text are isolated per session and retained for up to "
             f"{settings.data_retention_hours} hours unless deleted earlier by you. "
             + (
-                f"When LLM_PROVIDER={settings.llm_provider} is active, retrieved text passages are sent "
-                "to the configured external LLM provider API under its data retention policy."
+                f"Retrieved text passages may be sent to the configured external LLM provider(s): "
+                f"{provider_description}. If the primary provider fails, the fallback provider may "
+                "process the same request. Each provider's own data retention policy applies."
                 if uses_external_llm
-                else "Currently running in local/offline extractive mode: document text stays on this machine."
+                else "No external LLM provider is configured. AI-generated responses use the application's local/offline fallback mechanisms."
             )
         ),
     }

@@ -76,6 +76,10 @@ class Settings(BaseSettings):
     openai_base_url: str = ""
     openai_model: str = "gpt-4o-mini"
 
+    groq_api_key: str = ""
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+    groq_model: str = "qwen/qwen3.8-27b"
+
     tesseract_cmd: str = ""
 
     # Supabase Cloud integration (optional for backend when STORAGE_BACKEND=supabase)
