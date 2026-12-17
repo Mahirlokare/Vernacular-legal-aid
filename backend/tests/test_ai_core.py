@@ -13,7 +13,10 @@ sys.path.insert(0, str(PROJECT_ROOT))
 from app.ai_core.citation_grounder import INSUFFICIENT_EVIDENCE_MESSAGE, verify_and_ground_answer  # noqa: E402
 from app.ai_core.llm_client import sanitize_untrusted_text  # noqa: E402
 from app.ai_core.qa_engine import GroundedQAEngine  # noqa: E402
-from app.ai_core.summarizer import summarize_parsed_document  # noqa: E402
+from app.ai_core.summarizer import (
+    _verify_section_citations,
+    summarize_parsed_document,
+)
 from app.ingestion.pdf_parser import parse_pdf_document  # noqa: E402
 from app.processing.chunker import chunk_parsed_document  # noqa: E402
 from app.retrieval.hybrid_retriever import HybridRetriever  # noqa: E402
@@ -21,8 +24,36 @@ from app.retrieval.qdrant_store import QdrantStore  # noqa: E402
 from app.schemas.qa import QARequest  # noqa: E402
 from app.schemas.retrieval import RetrievedPassage  # noqa: E402
 from scripts.index_external_sources import index_external_sources  # noqa: E402
+from app.schemas.document import ExtractionMethod, ExtractedParagraph, LegalSectionType
 
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
+
+
+def test_summary_citation_verification_returns_empty_when_unsupported(monkeypatch) -> None:
+    paragraph = ExtractedParagraph(
+        document_id="doc_citation_test",
+        page_number=1,
+        paragraph_id="p_1_001",
+        order_index=0,
+        original_text="The complainant purchased a refrigerator from the respondent.",
+        extraction_method=ExtractionMethod.PYMUPDF,
+        section_type=LegalSectionType.FINAL_ORDER,
+        section_heading="FINAL ORDER",
+    )
+
+    monkeypatch.setattr(
+        "app.ai_core.summarizer._score_passage_support",
+        lambda claim, passage: (0.0, False),
+    )
+
+    citations = _verify_section_citations(
+        summary_text="The respondent must pay Rs. 50,000 as compensation.",
+        candidate_paras=[paragraph],
+        section_key="final_order",
+        document_id="doc_citation_test",
+    )
+
+    assert citations == []
 
 
 def _setup_engine() -> tuple[GroundedQAEngine, str]:

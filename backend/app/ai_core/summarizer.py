@@ -270,11 +270,6 @@ def _verify_section_citations(
             if prev is None or sc > prev[0]:
                 best_by_para[p_obj.paragraph_id] = (sc, p_obj)
 
-    if not best_by_para:
-        # Fallback cleanly to first informative paragraph rather than attaching unverified paragraphs
-        fallback_p = non_heading[0]
-        best_by_para[fallback_p.paragraph_id] = (0.5, fallback_p)
-
     ranked_hits = sorted(best_by_para.values(), key=lambda x: x[0], reverse=True)[:max_citations]
     return [
         Citation(
