@@ -487,6 +487,7 @@ class LLMTranslator(BaseTranslator):
         out, engine, err = self.llm.invoke_prompt_safe(
             _TRANSLATION_PROMPT,
             {"source_language": src_name, "target_language": tgt_name, "text": protected},
+            allow_groq_fallback=False,
         )
         if not out or err:
             res = self._fallback.translate(text, source_lang, target_lang)

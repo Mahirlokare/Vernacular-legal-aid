@@ -176,31 +176,45 @@ def _build_practical_meaning_text(
     return "\n".join(parts)
 
 
+
 def _hierarchical_llm_summarize(
     title: str,
     body_texts: List[str],
     llm: LLMClient,
     batch_size: int = 10,
 ) -> Optional[str]:
-    """Map-reduce summarization so long sections (>10 paragraphs) are never silently truncated."""
+    """Summarize sections using Gemini only; never use Groq for summaries."""
     if not body_texts:
         return None
+
     if len(body_texts) <= batch_size:
         out, _eng, _err = llm.invoke_prompt_safe(
             SUMMARIZATION_PROMPT,
-            {"section_title": title, "evidence_text": "\n".join(body_texts)},
+            {
+                "section_title": title,
+                "evidence_text": "\n".join(body_texts),
+            },
+            allow_groq_fallback=False,
         )
         return out or None
 
     batch_summaries: List[str] = []
+
     for start in range(0, len(body_texts), batch_size):
         batch = body_texts[start : start + batch_size]
+
         out, _eng, _err = llm.invoke_prompt_safe(
             SUMMARIZATION_PROMPT,
-            {"section_title": f"{title} (Part {start // batch_size + 1})", "evidence_text": "\n".join(batch)},
+            {
+                "section_title": f"{title} (Part {start // batch_size + 1})",
+                "evidence_text": "\n".join(batch),
+            },
+            allow_groq_fallback=False,
         )
+
         if not out:
             return None
+
         batch_summaries.append(out)
 
     if len(batch_summaries) == 1:
@@ -208,8 +222,13 @@ def _hierarchical_llm_summarize(
 
     combined_out, _eng, _err = llm.invoke_prompt_safe(
         SUMMARIZATION_PROMPT,
-        {"section_title": title, "evidence_text": "\n\n".join(batch_summaries)},
+        {
+            "section_title": title,
+            "evidence_text": "\n\n".join(batch_summaries),
+        },
+        allow_groq_fallback=False,
     )
+
     return combined_out or " ".join(batch_summaries)
 
 

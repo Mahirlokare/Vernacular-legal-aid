@@ -169,8 +169,9 @@ class LLMClient:
         self,
         prompt: ChatPromptTemplate,
         variables: dict,
+        allow_groq_fallback: bool = True,
     ) -> Tuple[str, str, Optional[str]]:
-        """Invoke primary provider, then Groq if needed."""
+        """Invoke primary provider, optionally falling back to Groq."""
 
         self.last_error = None
         primary = self.settings.llm_provider.strip().lower()
@@ -192,8 +193,12 @@ class LLMClient:
         else:
             errors = []
 
-        # Groq is a backup only when another provider is configured as primary.
-        if primary != "groq" and self.settings.groq_api_key.strip():
+        # Groq is included only when fallback is explicitly permitted.
+        if (
+            allow_groq_fallback
+            and primary != "groq"
+            and self.settings.groq_api_key.strip()
+        ):
             providers.append("groq")
 
         for provider in providers:

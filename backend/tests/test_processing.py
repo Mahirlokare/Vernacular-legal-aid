@@ -177,3 +177,28 @@ def test_llm_translator_restores_placeholders_without_modifying_entities() -> No
     assert "Motor Vehicles Act, 1988" in res.translated_text
     assert "Rs. 3,50,000/-" in res.translated_text
     assert "10 June 2027" in res.translated_text
+
+
+def test_llm_translator_disables_groq_fallback() -> None:
+    from unittest.mock import MagicMock
+    from app.processing.translator import LLMTranslator
+
+    fake_llm = MagicMock()
+    fake_llm.invoke_prompt_safe.return_value = (
+        "अनुवादित पाठ",
+        "gemini",
+        None,
+    )
+
+    translator = LLMTranslator(llm_client=fake_llm)
+
+    translator.translate(
+        "The respondent must pay Rs. 10,000.",
+        source_lang="en",
+        target_lang="hi",
+    )
+
+    fake_llm.invoke_prompt_safe.assert_called_once()
+
+    call_kwargs = fake_llm.invoke_prompt_safe.call_args.kwargs
+    assert call_kwargs["allow_groq_fallback"] is False
