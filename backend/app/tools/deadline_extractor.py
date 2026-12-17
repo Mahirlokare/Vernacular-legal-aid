@@ -232,9 +232,12 @@ def _classify_clause_date(
         )
 
     if _DEADLINE_HINTS.search(clause) or (
-        parsed_dt >= ref_date
-        and section_type in (LegalSectionType.FINAL_ORDER, LegalSectionType.IMPORTANT_DATES)
-        and ("directed" in full_sentence.lower() or "comply" in full_sentence.lower() or "on or before" in full_sentence.lower())
+        section_type in (LegalSectionType.FINAL_ORDER, LegalSectionType.IMPORTANT_DATES)
+        and (
+            "directed" in full_sentence.lower()
+            or "comply" in full_sentence.lower()
+            or "on or before" in full_sentence.lower()
+        )
     ):
         if parsed_dt >= ref_date:
             return (
@@ -244,10 +247,10 @@ def _classify_clause_date(
                 None,
             )
         return (
-            DateCategory.PAST_DATE,
-            "Stated compliance date has passed relative to the reference date.",
+            DateCategory.EXPLICIT_DEADLINE,
+            "Explicit compliance deadline has elapsed. Verify from the court record whether the order was complied with.",
             True,
-            "Verify with court or counsel whether compliance occurred or delay condonation applies.",
+            "Verify compliance with the court or a qualified lawyer.",
         )
 
     if parsed_dt < ref_date:

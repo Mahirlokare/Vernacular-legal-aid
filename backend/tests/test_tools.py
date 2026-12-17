@@ -222,3 +222,29 @@ def test_mixed_date_sentence_relief_role_and_context_complaint_facts() -> None:
     )
     pdf_bytes = export_draft_to_pdf(draft)
     assert pdf_bytes.startswith(b"%PDF-")
+
+
+
+def test_expired_explicit_deadline_remains_explicit_deadline() -> None:
+    judgment = parse_pdf_document(
+        (RAW_DIR / "sample_consumer_judgment.pdf").read_bytes(),
+        "sample_consumer_judgment.pdf",
+        "doc_dl_expired",
+    )
+
+    result = extract_deadlines_from_document(
+        judgment,
+        reference_date=date(2026, 12, 17),
+    )
+
+    expired_deadlines = [
+        item for item in result.items
+        if item.normalized_date == "2026-12-15"
+    ]
+
+    assert len(expired_deadlines) >= 1
+    assert any(
+        item.category == DateCategory.EXPLICIT_DEADLINE
+        and item.requires_external_verification is True
+        for item in expired_deadlines
+    )
