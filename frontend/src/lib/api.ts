@@ -4,7 +4,6 @@ import {
   buildBrowserSummary,
   deleteBrowserDocument,
   extractBrowserComplaintFacts,
-  extractBrowserDeadlines,
   getBrowserDocument,
   listBrowserDocuments,
   parsePdfInBrowser,
@@ -22,6 +21,7 @@ export const API_BASE =
 
 const TOKEN_STORAGE_KEY = "nyayasetu_session_token";
 const BROWSER_REMINDERS_KEY = "nyayasetu_browser_reminders_v1";
+const LOCAL_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 let _backendHealthCache: { ok: boolean; checkedAt: number } | null = null;
 
@@ -116,7 +116,7 @@ export interface GroundingReport {
   is_grounded: boolean;
   insufficient_evidence: boolean;
   answer_status?: "complete" | "partial" | "explicit_absence" | "insufficient_evidence" | "degraded_translation" | string;
-  question_coverage?: number;
+  question_coverage?: number | null;
   missing_question_aspects?: string[];
   metrics_reliable?: boolean;
   requires_external_legal_info: boolean;
@@ -162,6 +162,15 @@ export interface ExtractedDateItem {
   trigger_event?: string | null;
   requires_external_verification: boolean;
   external_rule_reference?: string | null;
+  duration?: string | null;
+  reference_date?: string | null;
+  responsible_party?: string | null;
+  action?: string | null;
+  interest_rate?: string | null;
+  principal?: string | null;
+  interest_end?: string | null;
+  related_expressions?: string[];
+  evidence?: Array<{ page_number: number; paragraph_id: string; text: string }>;
 }
 
 export interface ReminderItem {
@@ -240,9 +249,49 @@ function loadLocalDrafts(): ComplaintDraft[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(LOCAL_DRAFTS_KEY);
-    return raw ? (JSON.parse(raw) as ComplaintDraft[]) : [];
+    const drafts = raw ? (JSON.parse(raw) as ComplaintDraft[]) : [];
+    const now = Date.now();
+    const retained = drafts.filter((draft) => {
+      const updated = Date.parse(draft.updated_at);
+      const age = now - updated;
+      return Number.isFinite(updated) && age >= 0 && age < LOCAL_RETENTION_MS;
+    });
+    if (retained.length !== drafts.length) {
+      window.localStorage.setItem(LOCAL_DRAFTS_KEY, JSON.stringify(retained.slice(0, 20)));
+    }
+    return retained;
   } catch {
     return [];
+  }
+}
+
+function loadBrowserReminders(): ReminderItem[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(BROWSER_REMINDERS_KEY);
+    const reminders = raw ? (JSON.parse(raw) as ReminderItem[]) : [];
+    const now = Date.now();
+    const retained = reminders.filter((reminder) => {
+      const confirmed = Date.parse(reminder.confirmed_at);
+      const age = now - confirmed;
+      return Number.isFinite(confirmed) && age >= 0 && age < LOCAL_RETENTION_MS;
+    });
+    if (retained.length !== reminders.length) {
+      window.localStorage.setItem(BROWSER_REMINDERS_KEY, JSON.stringify(retained));
+    }
+    return retained;
+  } catch {
+    return [];
+  }
+}
+
+function purgeLocalDrafts(docId: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const list = loadLocalDrafts().filter((d) => d.document_id !== docId);
+    window.localStorage.setItem(LOCAL_DRAFTS_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -322,6 +371,18 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   return resp.json() as Promise<T>;
 }
 
+async function browserDates(docId: string) {
+  const doc = getBrowserDocument(docId);
+  if (!doc) throw new Error("Document not found in browser workspace.");
+  return apiFetch<{ document_id: string; reference_date: string; items: ExtractedDateItem[]; note: string }>(
+    "/api/v1/deadlines/extract-text",
+    { method: "POST", body: JSON.stringify({
+      document_id: docId,
+      paragraphs: doc.paragraphs.map((p) => ({ ...p, extraction_method: "browser_pdfjs" })),
+    }) }
+  );
+}
+
 export const api = {
   getHealth: async () => {
     const resp = await fetch(`${API_BASE}/api/v1/health`);
@@ -376,13 +437,20 @@ export const api = {
   },
   deleteDocument: async (docId: string) => {
     if (docId.startsWith("doc_browser_")) {
+      purgeLocalDrafts(docId);
       return { deleted: deleteBrowserDocument(docId), document_id: docId };
     }
-    return apiFetch<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${docId}`, { method: "DELETE" });
+    const result = await apiFetch<{ deleted: boolean; document_id: string }>(`/api/v1/documents/${docId}`, {
+      method: "DELETE",
+    });
+    purgeLocalDrafts(docId);
+    return result;
   },
   getSummary: async (docId: string, language: string) => {
     if (docId.startsWith("doc_browser_")) {
-      return buildBrowserSummary(docId, language);
+      let dates: ExtractedDateItem[] | undefined;
+      try { dates = (await browserDates(docId)).items; } catch { /* Dates require the local service. */ }
+      return buildBrowserSummary(docId, language, dates);
     }
     if (docId === SAMPLE_DOC_ID) {
       const notes = [...SAMPLE_SUMMARY.uncertainties_and_missing_info];
@@ -520,7 +588,7 @@ export const api = {
   },
   extractDeadlines: async (docId: string) => {
     if (docId.startsWith("doc_browser_")) {
-      return extractBrowserDeadlines(docId);
+      return browserDates(docId);
     }
     if (docId === SAMPLE_DOC_ID) {
       return {
@@ -549,7 +617,7 @@ export const api = {
         confirmed_at: new Date().toISOString(),
       };
       if (typeof window !== "undefined") {
-        const cur = JSON.parse(window.localStorage.getItem(BROWSER_REMINDERS_KEY) || "[]") as ReminderItem[];
+        const cur = loadBrowserReminders();
         cur.push(item);
         window.localStorage.setItem(BROWSER_REMINDERS_KEY, JSON.stringify(cur));
       }
@@ -563,7 +631,7 @@ export const api = {
   listReminders: async (docId?: string): Promise<ReminderItem[]> => {
     if (docId && docId.startsWith("doc_browser_")) {
       if (typeof window === "undefined") return [];
-      const cur = JSON.parse(window.localStorage.getItem(BROWSER_REMINDERS_KEY) || "[]") as ReminderItem[];
+      const cur = loadBrowserReminders();
       return cur.filter((r) => r.document_id === docId);
     }
     return apiFetch<ReminderItem[]>(`/api/v1/deadlines/reminders${docId ? `?document_id=${encodeURIComponent(docId)}` : ""}`);
@@ -582,7 +650,11 @@ export const api = {
         body: JSON.stringify(payload),
       });
     } catch (localErr) {
-      if (!isSupabaseConfigured) throw localErr;
+      // Do not mask backend validation or rule-engine errors with a second implementation.
+      // The Supabase copy is used only when the FastAPI service is unreachable.
+      const backendOffline =
+        localErr instanceof Error && localErr.message.includes("Unable to reach");
+      if (!backendOffline || !isSupabaseConfigured) throw localErr;
       const resp = await fetch(`${SUPABASE_URL}/functions/v1/legal-aid-check`, {
         method: "POST",
         headers: {
@@ -697,8 +769,10 @@ export const api = {
       saveLocalDraft(created);
       return created;
     } catch (err) {
-      // Verified client-side preliminary Section 35 fallback when local FastAPI is not running
-      if (!payload.confirmed_by_user) throw err;
+      // Verified client-side preliminary Section 35 fallback when local FastAPI is not running.
+      // A validation or access error from a running backend must reach the user.
+      const offline = err instanceof Error && err.message.includes("Unable to reach");
+      if (!offline || !payload.confirmed_by_user) throw err;
       const f = payload.confirmed_fields;
       const ops = (payload.opposite_parties || []).filter((op) => op.name.trim());
       const required = [

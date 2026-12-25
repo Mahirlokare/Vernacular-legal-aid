@@ -18,7 +18,7 @@ from app.tools.complaint_generator import (
     generate_complaint_draft,
 )
 from app.tools.deadline_extractor import extract_deadlines_from_document
-from app.tools.legal_aid_checker import evaluate_legal_aid_eligibility
+from app.tools.legal_aid_checker import evaluate_legal_aid_eligibility, load_nalsa_rules
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RAW_DIR = PROJECT_ROOT / "data" / "raw"
@@ -60,6 +60,35 @@ def test_deadline_extractor_classifies_explicit_hearing_past_and_conditional() -
     )
     res_nd = extract_deadlines_from_document(no_dl, reference_date=ref)
     assert all(i.category == DateCategory.PAST_DATE for i in res_nd.items)
+
+
+def test_nalsa_rules_cover_official_state_ut_schedule() -> None:
+    rules = load_nalsa_rules()
+    ceilings = rules["state_income_ceilings_inr"]
+    assert len(ceilings) == 37
+    assert ceilings["Maharashtra"]["general_ceiling_inr"] == 300000
+    assert ceilings["Mizoram"]["general_ceiling_inr"] == 25000
+    assert ceilings["Dadra & Nagar Haveli UT"]["general_ceiling_inr"] == 15000
+
+
+def test_nalsa_income_ceiling_is_exclusive() -> None:
+    # Section 12(h) uses "less than" the prescribed ceiling, not <=.
+    below = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(
+            state_or_ut="Maharashtra",
+            eligibility_category="none",
+            annual_income_inr=299999,
+        )
+    )
+    at_ceiling = evaluate_legal_aid_eligibility(
+        LegalAidCheckRequest(
+            state_or_ut="Maharashtra",
+            eligibility_category="none",
+            annual_income_inr=300000,
+        )
+    )
+    assert below.outcome == EligibilityOutcome.APPEARS_TO_MEET
+    assert at_ceiling.outcome == EligibilityOutcome.DOES_NOT_APPEAR_TO_MEET
 
 
 def test_nalsa_eligibility_rules_engine() -> None:
@@ -104,9 +133,9 @@ def test_nalsa_eligibility_rules_engine() -> None:
     )
     assert sc_res.outcome == EligibilityOutcome.APPEARS_TO_MEET
 
-    # 6. Unlisted state must NOT assume threshold -> MORE_INFO_REQUIRED
+    # 6. Unrecognized location must NOT assume threshold -> MORE_INFO_REQUIRED
     unlisted_res = evaluate_legal_aid_eligibility(
-        LegalAidCheckRequest(state_or_ut="Sikkim", eligibility_category="none", annual_income_inr=200000)
+        LegalAidCheckRequest(state_or_ut="Unknown Region", eligibility_category="none", annual_income_inr=200000)
     )
     assert unlisted_res.outcome == EligibilityOutcome.MORE_INFO_REQUIRED
 

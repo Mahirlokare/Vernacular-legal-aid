@@ -12,10 +12,17 @@ class DateCategory(str, Enum):
     PAST_DATE = "past_date"
     FUTURE_HEARING_DATE = "future_hearing_date"
     EXPLICIT_DEADLINE = "explicit_deadline"
+    RELATIVE_DEADLINE = "relative_deadline"
     EVENT_DEPENDENT_DEADLINE = "event_dependent_deadline"
     RULE_INFERRED_DEADLINE = "rule_inferred_deadline"
     INTEREST_CALCULATION_DATE = "interest_calculation_date"
     UNCERTAIN_DATE = "uncertain_date"
+
+
+class DateEvidence(BaseModel):
+    page_number: int
+    paragraph_id: str
+    text: str
 
 
 class ExtractedDateItem(BaseModel):
@@ -32,6 +39,15 @@ class ExtractedDateItem(BaseModel):
     trigger_event: Optional[str] = None
     requires_external_verification: bool = False
     external_rule_reference: Optional[str] = None
+    duration: Optional[str] = None
+    reference_date: Optional[str] = None
+    responsible_party: Optional[str] = None
+    action: Optional[str] = None
+    interest_rate: Optional[str] = None
+    principal: Optional[str] = None
+    interest_end: Optional[str] = None
+    related_expressions: List[str] = Field(default_factory=list)
+    evidence: List[DateEvidence] = Field(default_factory=list)
 
 
 class DeadlineExtractionResult(BaseModel):

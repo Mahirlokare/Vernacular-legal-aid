@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -71,7 +72,13 @@ def cleanup_expired_documents(storage: AppStorage, qstore: QdrantStore) -> int:
     for rec in expired:
         if purge_document_completely(rec["document_id"], rec["owner_id"], storage, qstore):
             removed += 1
+    storage.purge_expired_drafts(settings.data_retention_hours)
     return removed
+
+
+def is_expired(record: dict) -> bool:
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(record["created_at"])
+    return age > timedelta(hours=get_settings().data_retention_hours)
 
 
 def get_privacy_disclosure() -> dict:
@@ -107,7 +114,8 @@ def get_privacy_disclosure() -> dict:
             f"Uploaded PDFs and extracted text are isolated per session and retained for up to "
             f"{settings.data_retention_hours} hours unless deleted earlier by you. "
             + (
-                f"Retrieved text passages may be sent to the configured external LLM provider(s): "
+                f"Document passages, summary sections and your questions may be sent (for answers, "
+                f"translation and summary review) to the configured external LLM provider(s): "
                 f"{provider_description}. If the primary provider fails, the fallback provider may "
                 "process the same request. Each provider's own data retention policy applies."
                 if uses_external_llm

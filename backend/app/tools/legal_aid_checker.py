@@ -155,7 +155,7 @@ def evaluate_legal_aid_eligibility(
             official_sources=sources,
         )
 
-    if req.annual_income_inr <= threshold:
+    if req.annual_income_inr < threshold:
         explanation = (
             f"Your stated annual income (Rs. {req.annual_income_inr:,}) is within the verified ceiling of Rs. {threshold:,} "
             f"for {authority}. You appear to meet the financial criteria under Section 12(h), subject to a prima facie case check under Section 13(1)."
@@ -169,7 +169,7 @@ def evaluate_legal_aid_eligibility(
             outcome=EligibilityOutcome.APPEARS_TO_MEET,
             authority_name=authority,
             applicable_rule=rule_name,
-            satisfied_criteria=[f"Annual income Rs. {req.annual_income_inr:,} <= Rs. {threshold:,} ceiling"],
+            satisfied_criteria=[f"Annual income Rs. {req.annual_income_inr:,} < Rs. {threshold:,} ceiling"],
             missing_or_uncertain_criteria=[
                 "Income affidavit / certificate verification and Section 13(1) prima facie case review."
             ],

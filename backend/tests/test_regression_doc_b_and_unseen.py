@@ -148,8 +148,34 @@ def test_doc_b_structure_summary_qa_multilingual_absence_and_metrics() -> None:
     assert "C-1:" in by_key["evidence"].content
     assert "₹19,400" in by_key["facts"].content
     assert "₹2,300" in by_key["facts"].content
+
     for amt in ("18,750", "650", "2,300", "5,000", "2,000", "28,700"):
         assert amt in by_key["final_order"].content
+
+    final_order_text = by_key["final_order"].content.lower()
+    practical_text = by_key["practical_meaning"].content.lower()
+    direction_lines = final_order_text.splitlines()
+
+    assert any("northstar" in line and "18,750" in line for line in direction_lines)
+    assert any("northstar" in line and "2,300" in line for line in direction_lines)
+    assert any("manufacturer" in line and "5,000" in line for line in direction_lines)
+    assert any(
+        "northstar" in line and "brightcart" in line
+        and "jointly" in line and "650" in line
+        for line in direction_lines
+    )
+    assert any(
+        "both opposite parties" in line and "jointly" in line and "2,000" in line
+        for line in direction_lines
+    )
+    assert "30 days" in practical_text
+    assert "receives" in practical_text or "receipt" in practical_text
+    assert "actual receipt date is not recorded" in practical_text
+    assert not any(
+        "18 january 2027" in line and "payment deadline" in line
+        for line in practical_text.splitlines()
+    )
+
     assert by_key["practical_meaning"].content.strip() != by_key["final_order"].content.strip()
     assert "not stated" in " ".join(summary.uncertainties_and_missing_info).lower()
     assert "receipt" in " ".join(summary.uncertainties_and_missing_info).lower()
@@ -222,7 +248,7 @@ def test_doc_b_structure_summary_qa_multilingual_absence_and_metrics() -> None:
     assert "BrightCart" in r_mr.original_english_answer
 
 
-def test_partial_answer_never_reports_100_completeness() -> None:
+def test_partial_answer_separates_question_and_citation_coverage() -> None:
     p_comp = RetrievedPassage(
         chunk_id="c_comp",
         document_id="d_x",
@@ -236,7 +262,8 @@ def test_partial_answer_never_reports_100_completeness() -> None:
         retrieved_passages=[p_comp],
         question="What were the five directions issued by the Commission in its final order, including the amount and the party responsible for each payment?",
     )
-    assert rep.citation_completeness == 0.0
+    assert rep.citation_completeness == 1.0
+    assert rep.question_coverage is None
     assert rep.answer_status == "partial"
     assert rep.metrics_reliable is False
     assert len(rep.missing_question_aspects) >= 1
@@ -261,6 +288,16 @@ def test_doc_a_and_unseen_six_direction_and_deadlines() -> None:
     order_u = next(s for s in sum_u.sections if s.key == "final_order")
     for amt in ("55,000", "3,500", "4,000", "10,000", "2,500"):
         assert amt in order_u.content
+
+    order_text_u = order_u.content.lower()
+    assert "apex solar energy" in order_text_u and "55,000" in order_text_u
+    assert "metro grid installers" in order_text_u and "3,500" in order_text_u
+    assert "trustshield warranty services" in order_text_u and "4,000" in order_text_u
+    assert "opposite party 1" in order_text_u and "9% annual interest" in order_text_u
+    assert "02 april 2026" in order_text_u
+    assert "all three opposite parties" in order_text_u and "10,000" in order_text_u
+    assert "both installers" in order_text_u and "2,500" in order_text_u
+    assert "payment deadline" not in order_text_u
 
     dl_u = extract_deadlines_from_document(parsed_u, reference_date=date(2026, 12, 10))
     assert any(d.normalized_date == "2026-04-02" and d.category == DateCategory.INTEREST_CALCULATION_DATE for d in dl_u.items)

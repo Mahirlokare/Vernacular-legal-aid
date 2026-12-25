@@ -5,7 +5,7 @@
 | Mode | CPU / RAM | GPU | External APIs |
 | :--- | :--- | :--- | :--- |
 | **Offline / CPU Development Mode (Default)** | 4-core CPU, 4–8 GB RAM | Not required | None (`extractive_grounded` + `local_lightweight` + `glossary_fallback`) |
-| **API-Assisted Production Mode (Recommended on CPU Hosts)** | 4-core CPU, 8 GB RAM | Not required | `GEMINI_API_KEY` or `OPENAI_API_KEY` (or Groq/OpenRouter) |
+| **API-Assisted Production Mode (Recommended on CPU Hosts)** | 4-core CPU, 8 GB RAM | Not required | `GEMINI_API_KEY`; Groq is reserved for controlled Q&A fallback |
 | **Full Local Neural ML Mode (`requirements-ml.txt`)** | 8+ core CPU, 16 GB RAM | Optional 6–8 GB VRAM for IndicTrans2 1B; CPU works with `dist-200M` + `multilingual-e5-base` | None (or HF Hub for initial weight download) |
 
 ### Host Software Prerequisites
@@ -82,7 +82,7 @@ TRANSLATION_PROVIDER=indictrans2
   - `https://pncwerdrufjypcypwhft.supabase.co/functions/v1/external-sources-search`
   - `https://pncwerdrufjypcypwhft.supabase.co/functions/v1/complaint-draft` (JWT-protected)
 
-To enable backend cloud sync from FastAPI, copy `.env.example` to `.env`, set `STORAGE_BACKEND=supabase`, `SUPABASE_URL=https://pncwerdrufjypcypwhft.supabase.co`, and add your `SUPABASE_SERVICE_ROLE_KEY` from the Supabase Dashboard (never put `service_role` in `frontend/`).
+Note: the FastAPI backend does not yet read `STORAGE_BACKEND`; it always uses SQLite and local/remote Qdrant. The settings below are for a future cloud adapter. To prepare them, copy `.env.example` to `.env`, set `STORAGE_BACKEND=supabase`, `SUPABASE_URL=https://pncwerdrufjypcypwhft.supabase.co`, and add your `SUPABASE_SERVICE_ROLE_KEY` from the Supabase Dashboard (never put `service_role` in `frontend/`).
 
 ---
 

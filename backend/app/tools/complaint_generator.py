@@ -391,6 +391,11 @@ def generate_complaint_draft(
 
     tpl = get_template_by_id(req.template_id, path=templates_path)
     confirmed = {k: str(v).strip() for k, v in req.confirmed_fields.items() if str(v).strip()}
+    opp_entries = [op for op in (req.opposite_parties or []) if op.name.strip()]
+    if len(opp_entries) == 1:
+        confirmed.setdefault("opposite_party_name", opp_entries[0].name.strip())
+        if opp_entries[0].address.strip():
+            confirmed.setdefault("opposite_party_address", opp_entries[0].address.strip())
     missing_fields: List[str] = [f for f in tpl["required_fields"] if f not in confirmed]
 
     def val(field: str, label: str) -> str:
@@ -426,7 +431,6 @@ def generate_complaint_draft(
     supp_clause = supp_docs if supp_docs else "[MISSING: List invoices, emails/chats, warranty card, and notices to attach as Annexures]"
     ver_place = confirmed.get("district_or_state_name", "[City/District]")
 
-    opp_entries = [op for op in (req.opposite_parties or []) if op.name.strip()]
     if len(opp_entries) >= 2:
         opp_name_display = "\n".join(
             f"Opposite Party No. {idx}: {op.name.strip()}"

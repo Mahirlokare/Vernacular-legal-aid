@@ -12,6 +12,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 from app.ai_core.llm_client import sanitize_untrusted_text
+from app.ai_core.question_parts import assess_parts
 from app.schemas.citation import (
     Citation,
     ClaimSupportStatus,
@@ -31,9 +32,22 @@ _ABBREV_RE = re.compile(
 _LIST_ITEM_RE = re.compile(r"(^|\s)(\d{1,2})\.\s+")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?।])\s+(?=[A-Z0-9\u0900-\u0D7F])")
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9\u0900-\u0D7F]+")
-_NUMBER_RE = re.compile(r"\b\d+(?:[.,]\d+)?%?\b")
+# Accepts Indian digit grouping (1,50,000) as one number.
+_NUMBER_RE = re.compile(r"\b\d+(?:,\d+)*(?:\.\d+)?%?\b")
+_LIST_MARKER_RE = re.compile(r"^\s*(?:\d{1,2}[.)]|\([a-z0-9]{1,4}\))\s+")
+_NEGATION_RE = re.compile(
+    r"\b(?:not(?!\s+only\b)|never|neither|nor|cannot|without|no(?!\.|\s*\d))\b|n't\b",
+    re.IGNORECASE,
+)
 _CURRENCY_NUM_RE = re.compile(r"(?:Rs\.?|₹)\s*([\d,]+(?:\.\d+)?)", re.IGNORECASE)
 _SECTION_NUM_RE = re.compile(r"\b(?:Section|Sec\.|Article|Art\.|Rule)\s+(\d+(?:\([0-9A-Za-z]+\))*)", re.IGNORECASE)
+_ACT_NAME_RE = re.compile(r"\b(?:[A-Z][A-Za-z]+\s+){1,8}Act(?:,?\s+\d{4})?\b")
+_INTERPRETATION_RE = re.compile(
+    r"\b(?:section|article|rule)\s+\d+(?:\([0-9A-Za-z]+\))*\s+"
+    r"(?:of\s+[^.;]{1,100}?\s+)?"
+    r"(?:provides|states|requires|permits|allows|establishes|means|defines|prescribes)\b",
+    re.I,
+)
 
 _OUTCOME_ALLOWED_RE = re.compile(
     r"\b(?:complaint\s+is\s+(?:partly\s+)?allowed|petition\s+is\s+(?:partly\s+)?allowed|"
@@ -77,6 +91,92 @@ def _section_refs(text: str) -> set[str]:
     return {m.group(1).lower() for m in _SECTION_NUM_RE.finditer(text or "")}
 
 
+def _act_names(text: str) -> set[str]:
+    return {
+        re.sub(r"^the\s+", "", re.sub(r",?\s+\d{4}$", "", m[0].lower()))
+        for m in _ACT_NAME_RE.finditer(text)
+    }
+
+
+def _party_amount_associations(text: str) -> Dict[str, set[str]]:
+    """Extract explicit party-to-amount links from common payment clauses.
+
+    This deliberately handles only recognizable constructions. Unrecognized
+    constructions are not guessed; the original evidence remains authoritative.
+    """
+    clean = sanitize_untrusted_text(text)
+    party = r"([A-Z][A-Za-z.'-]*(?:\s+[A-Z][A-Za-z.'-]*){0,3}(?:\s+No\.?\s*\d+)?)"
+    amount = r"(?:an?\s+(?:amount|sum)\s+of\s+)?(?:Rs\.?|₹)\s*([\d,]+(?:\.\d+)?)"
+    verb = r"(?:pay|deposit|refund|reimburse)"
+    adverb = r"(?:(?:jointly|severally|individually|also|further)\s+)*"
+    modal = r"(?:to|shall|must|will)\s+" + adverb + verb
+    passive = r"(?:is|are)\s+(?:hereby\s+)?(?:directed|ordered)\s+to\s+" + adverb + verb
+    patterns = (
+        re.compile(party + r"\s+" + modal + r"\s+" + amount, re.IGNORECASE),
+        re.compile(party + r"\s+" + passive + r"\s+" + amount, re.IGNORECASE),
+    )
+    # "... shall refund Rs. X and pay Rs. Y": the payer carries over only when
+    # no new subject appears between "and" and the payment verb.
+    continuation = re.compile(
+        r"\band\s+(?:to\s+)?" + adverb + verb + r"\s+" + amount, re.IGNORECASE
+    )
+
+    associations: Dict[str, set[str]] = {}
+    for sentence in split_legal_sentences(clean):
+        owners: List[Tuple[int, str]] = []
+        for pattern in patterns:
+            for match in pattern.finditer(sentence):
+                name = match.group(1).strip()
+                name = re.sub(
+                    r"^(?:(?:the\s+)?court\s+(?:directs?|orders?)|"
+                    r"(?:and|or)(?:\s+(?:directs?|orders?))?)\s+",
+                    "", name, flags=re.IGNORECASE,
+                )
+                name = re.sub(
+                    r"\s+(?:is|are)\s+(?:hereby\s+)?(?:directed|ordered)$",
+                    "", name, flags=re.IGNORECASE,
+                )
+                name = " ".join(name.lower().split())
+                if name:
+                    associations.setdefault(name, set()).add(match.group(2).replace(",", "").rstrip("."))
+                    owners.append((match.start(), name))
+        for match in continuation.finditer(sentence):
+            earlier = [o for o in owners if o[0] < match.start()]
+            if earlier:
+                associations[max(earlier)[1]].add(match.group(1).replace(",", "").rstrip("."))
+    return associations
+
+
+def _same_party(first: str, second: str) -> bool:
+    a = re.sub(r"^the\s+", "", first)
+    b = re.sub(r"^the\s+", "", second)
+    return a == b or a.endswith(" " + b) or b.endswith(" " + a)
+
+
+def _payer_swapped(claim: str, passage_text: str) -> bool:
+    """True when the source links an amount to a payer other than the claimed one."""
+    source = _party_amount_associations(passage_text)
+    for party, amounts in _party_amount_associations(claim).items():
+        for value in amounts:
+            payers = [p for p, values in source.items() if value in values]
+            if payers and not any(_same_party(party, p) for p in payers):
+                return True
+    return False
+
+
+def _negation_flipped(claim: str, passage_text: str) -> bool:
+    """True when every closely matching source sentence has the opposite negation."""
+    claim_tokens = _content_tokens(claim)
+    if not claim_tokens:
+        return False
+    close = [
+        s for s in split_legal_sentences(passage_text)
+        if len(claim_tokens & _content_tokens(s)) / len(claim_tokens) >= 0.7
+    ]
+    negated = bool(_NEGATION_RE.search(claim))
+    return bool(close) and all(bool(_NEGATION_RE.search(s)) != negated for s in close)
+
+
 def split_legal_sentences(text: str) -> List[str]:
     """Split legal text into sentences while preserving Rs., Pvt., Ltd., No., ellipsis, and numbered items."""
     clean = sanitize_untrusted_text(text).strip()
@@ -98,13 +198,19 @@ def split_legal_sentences(text: str) -> List[str]:
 
 
 def split_into_claims(answer_text: str) -> List[str]:
-    return split_legal_sentences(answer_text)
+    lines = [
+        line for line in answer_text.splitlines()
+        if not re.fullmatch(r"\s*#{1,6}\s+.+|\s*\*\*[^*\n]+\*\*\s*:?", line)
+    ]
+    return split_legal_sentences("\n".join(lines))
 
 
 def _expand_to_paragraph_candidates(passages: List[RetrievedPassage]) -> List[RetrievedPassage]:
     """Expand multi-paragraph chunks into paragraph-level provenance units."""
     candidates: List[RetrievedPassage] = []
-    seen_keys: set[tuple[str, str]] = set()
+    # Oversized paragraphs may span several chunks with the same paragraph ID.
+    # Deduplicate repeated spans without discarding distinct text fragments.
+    seen_keys: set[tuple[str, str, str]] = set()
 
     for p in passages:
         spans = getattr(p, "paragraph_spans", None) or []
@@ -116,7 +222,7 @@ def _expand_to_paragraph_candidates(passages: List[RetrievedPassage]) -> List[Re
                 sec = str(sp.get("section_type") or p.section_type)
                 if not txt:
                     continue
-                key = (p.document_id, pid)
+                key = (p.document_id, pid, txt)
                 if key in seen_keys:
                     continue
                 seen_keys.add(key)
@@ -131,7 +237,7 @@ def _expand_to_paragraph_candidates(passages: List[RetrievedPassage]) -> List[Re
                     )
                 )
         else:
-            key = (p.document_id, p.paragraph_id)
+            key = (p.document_id, p.paragraph_id, p.original_text.strip())
             if key not in seen_keys:
                 seen_keys.add(key)
                 candidates.append(p)
@@ -151,16 +257,34 @@ def _polarity_compatible(claim: str, passage_text: str) -> bool:
     return True
 
 
-def _score_passage_support(claim: str, passage: RetrievedPassage) -> Tuple[float, bool]:
+def _score_sentence_support(claim: str, passage: RetrievedPassage) -> Tuple[float, bool]:
     claim_tokens = _content_tokens(claim)
     passage_tokens = _content_tokens(passage.original_text)
     if not claim_tokens or not passage_tokens:
         return 0.0, False
 
+    # A request or allegation cannot establish an adjudicated outcome.
+    adjudicated = re.search(
+        r"\b(?:court|commission|tribunal|authority|judge)\s+(?:held|found|ordered|directed|awarded|ruled)\b",
+        claim, re.I,
+    )
+    if adjudicated and passage.section_type in ("relief_claimed", "arguments", "defence", "complainant_arguments"):
+        return 0.0, False
+    if adjudicated and re.search(r"\b(?:alleged|claimed|sought|prayed|requested)\b", passage.original_text, re.I) and not re.search(
+        r"\b(?:held|found|ordered|directed|awarded|ruled)\b", passage.original_text, re.I
+    ):
+        return 0.0, False
+
     if not _polarity_compatible(claim, passage.original_text):
+        return 0.12, False
+    if _negation_flipped(claim, passage.original_text) or _payer_swapped(claim, passage.original_text):
         return 0.12, False
 
     overlap_ratio = len(claim_tokens & passage_tokens) / len(claim_tokens)
+
+    words = {w for w in claim_tokens if not w.isdigit()}
+    if words and len(words & passage_tokens) / len(words) < 0.5:
+        return 0.0, False
 
     # Critical guard 1: asserted money amounts & statutory sections must match 100%
     claim_currency = _currency_numbers(claim)
@@ -172,19 +296,35 @@ def _score_passage_support(claim: str, passage: RetrievedPassage) -> Tuple[float
     passage_secs = _section_refs(passage.original_text)
     if claim_secs and not claim_secs.issubset(passage_secs):
         return round(overlap_ratio * 0.28, 4), False
+    claim_acts = _act_names(claim)
+    if claim_acts and not claim_acts.issubset(_act_names(passage.original_text)):
+        return 0.0, False
+    if _INTERPRETATION_RE.search(claim) and not _INTERPRETATION_RE.search(passage.original_text):
+        # A bare mention does not establish the meaning of a provision.
+        return 0.0, False
 
-    # Critical guard 2: general numbers (dates, years, percentages, days) must match >= 80%
-    claim_nums = _numbers(claim)
+    # Critical guard 2: every date, year, percentage and day count must be in the source
+    claim_nums = _numbers(_LIST_MARKER_RE.sub("", claim))
     passage_nums = _numbers(passage.original_text)
     if claim_nums:
         num_match_ratio = len(claim_nums & passage_nums) / len(claim_nums)
-        if num_match_ratio < 0.80:
+        if num_match_ratio < 1.0:
             return round(overlap_ratio * 0.30, 4), False
         score = 0.65 * overlap_ratio + 0.35 * num_match_ratio
     else:
         score = overlap_ratio
 
     return round(score, 4), True
+
+
+def _score_passage_support(claim: str, passage: RetrievedPassage) -> Tuple[float, bool]:
+    """Require support within a source sentence rather than mixing unrelated facts."""
+    sentences = split_legal_sentences(passage.original_text)
+    scores = [
+        _score_sentence_support(claim, passage.model_copy(update={"original_text": sentence}))
+        for sentence in sentences
+    ]
+    return max(scores, key=lambda item: (item[1], item[0]), default=(0.0, False))
 
 
 def _passage_to_citation(passage: RetrievedPassage, idx: int, score: float) -> Citation:
@@ -218,78 +358,43 @@ def find_explicit_absence_passages(
             p_tokens = _content_tokens(p.original_text)
             overlap = (len(q_tokens & p_tokens) / max(1, len(q_tokens))) if q_tokens else 0.5
             # Even if overlap is small (e.g. "The actual receipt date is not stated."), keep explicit match >= 0.15
-            if overlap >= 0.15 or any(tok in p.original_text.lower() for tok in ("receipt", "not stated", "not mentioned")):
+            receipt_query = bool(re.search(r"\b(?:receiv(?:e|ed|es|ing)|receipt)\b", question, re.I))
+            receipt_source = bool(re.search(r"\b(?:receiv(?:e|ed|es|ing)|receipt)\b", p.original_text, re.I))
+            same_object = any(
+                re.search(rf"\b{obj}\b", question, re.I) and re.search(rf"\b{obj}\b", p.original_text, re.I)
+                for obj in ("order", "notice", "judgment", "document")
+            )
+            if q_tokens and (overlap >= 0.35 or (receipt_query and receipt_source and same_object)):
                 hits.append((overlap, p))
     hits.sort(key=lambda item: item[0], reverse=True)
     return [p for _sc, p in hits[:2]]
 
 
 def _evaluate_question_coverage(
-    question: Optional[str],
-    verified_answer: str,
-    kept_claims: List[str],
-) -> Tuple[float, List[str]]:
-    """Measure whether the verified answer actually covers the user's requested items and sub-parts."""
+    question: Optional[str], verified_answer: str, kept_claims: List[str],
+) -> Tuple[Optional[float], List[str]]:
+    """Estimate explicit requirements independently of citation metrics."""
     if not question or not verified_answer:
-        return 1.0, []
+        return None, []
 
-    q_lower = question.lower()
-    a_lower = verified_answer.lower()
-    scores: List[float] = []
-    missing_aspects: List[str] = []
-
-    # 1. Counted direction/item queries (e.g. "five directions", "5 directions")
     count_match = re.search(
         r"\b(\d+|two|three|four|five|six|seven|eight)\s+(?:main\s+)?(?:directions?|orders?|items?|points?)\b",
-        q_lower,
+        question, re.I,
     )
     if count_match:
-        raw_n = count_match.group(1)
-        expected_n = int(raw_n) if raw_n.isdigit() else _NUMBER_WORD_MAP.get(raw_n, 0)
-        if expected_n >= 2:
-            numbered_hits = re.findall(r"(?:^|\s)\d{1,2}\.\s+", verified_answer)
-            clause_hits = re.findall(
-                r"\b(?:must\s+(?:refund|reimburse|pay)|directed\s+to\s+(?:refund|reimburse|pay))\b",
-                a_lower,
-            )
-            found_n = max(len(numbered_hits), len(clause_hits))
-            ratio = min(1.0, found_n / expected_n)
-            scores.append(ratio)
-            if found_n < expected_n:
-                missing_aspects.append(
-                    f"Question asked for {expected_n} direction(s)/item(s), but the answer only covers {found_n}."
-                )
+        raw = count_match[1].lower()
+        expected = int(raw) if raw.isdigit() else _NUMBER_WORD_MAP.get(raw, 0)
+        if expected >= 2:
+            numbered = set(re.findall(r"(?:^|\s)(\d{1,2})[.)]\s+", verified_answer))
+            if numbered:
+                found = min(len(numbered), expected)
+                missing = [] if found == expected else [
+                    f"Question asked for {expected} items, but only {found} numbered items were returned."
+                ]
+                return round(found / expected, 3), missing
+            return None, ["The requested number of items could not be verified."]
 
-    # 2. Sub-part aspect coverage (amounts, parties, deadlines, products)
-    if ("responsible" in q_lower or "which party" in q_lower) and ("amount" in q_lower or "direction" in q_lower):
-        has_amt = bool(_currency_numbers(verified_answer))
-        has_party_action = bool(
-            re.search(
-                r"\b(?:limited|ltd|retail|company|manufacturer|seller|opposite\s+part(?:y|ies)|respondent|jointly|northstar|zenith|electronics|private)\b",
-                a_lower,
-            )
-            and re.search(r"\b(?:refund|reimburse|pay|compensation|costs|expenses|directed|must)\b", a_lower)
-        )
-        if not has_amt:
-            scores.append(0.0)
-            missing_aspects.append("Specific ordered payment amounts were not returned.")
-        if not has_party_action:
-            scores.append(0.0)
-            missing_aspects.append("Responsible party-to-payment mapping was not returned.")
-
-    if "complainant" in q_lower and ("opposite part" in q_lower or "both" in q_lower or "parties" in q_lower):
-        has_comp = "complainant" in a_lower or bool(re.search(r"\b(?:shri|smt|mr\.?|ms\.?|versus|vs\.?)\b", a_lower))
-        has_opp = "opposite" in a_lower or "limited" in a_lower or "retail" in a_lower or "pvt" in a_lower or "respondent" in a_lower
-        if not (has_comp and has_opp):
-            scores.append(0.5 if (has_comp or has_opp) else 0.0)
-            if not has_comp:
-                missing_aspects.append("Complainant details appear missing from the answer.")
-            if not has_opp:
-                missing_aspects.append("Opposite party details appear missing from the answer.")
-
-    if not scores:
-        return 1.0, []
-    return round(min(scores), 3), missing_aspects
+    return assess_parts(question, verified_answer)
 
 
 def verify_and_ground_answer(
@@ -420,16 +525,21 @@ def verify_and_ground_answer(
             citation_precision=0.0,
         )
 
-    verified_answer = " ".join(kept_claims)
+    if not removed_claims:
+        verified_answer = candidate_answer.strip()
+    else:
+        verified_answer = ("\n" if "\n" in candidate_answer else " ").join(kept_claims)
     question_coverage, missing_aspects = _evaluate_question_coverage(question, verified_answer, kept_claims)
     raw_completeness = completeness_hits / total_claims
-    completeness = round(min(raw_completeness, question_coverage), 3)
+    completeness = round(raw_completeness, 3)
     correctness = round(correctness_hits / kept_count, 3)
     precision = round(precision_hits / kept_count, 3)
 
-    is_partial = question_coverage < 0.85 or bool(removed_claims)
-    answer_status = "partial" if is_partial else "complete"
-    metrics_reliable = not (question_coverage < 0.85)
+    is_partial = bool(missing_aspects or removed_claims) or (
+        question_coverage is not None and question_coverage < 0.85
+    )
+    answer_status = "partial" if is_partial else ("complete" if question_coverage is not None else "grounded")
+    metrics_reliable = question_coverage is not None and not is_partial
 
     return GroundingReport(
         original_answer=candidate_answer,

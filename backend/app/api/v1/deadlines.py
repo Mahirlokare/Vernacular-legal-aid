@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from app.core.auth import get_current_owner
 from app.core.services import get_storage, load_owned_parsed_document
 from app.schemas.deadline import DeadlineExtractionResult, ReminderConfirmRequest, ReminderItem
+from app.schemas.document import ExtractedParagraph, ParsedDocument
 from app.tools.deadline_extractor import extract_deadlines_from_document
 
 router = APIRouter(prefix="/api/v1/deadlines", tags=["Deadlines & Reminders"])
@@ -19,6 +20,25 @@ router = APIRouter(prefix="/api/v1/deadlines", tags=["Deadlines & Reminders"])
 
 class DeadlineExtractRequest(BaseModel):
     document_id: str
+
+
+class BrowserDateRequest(BaseModel):
+    document_id: str
+    paragraphs: List[ExtractedParagraph]
+
+
+@router.post("/extract-text", response_model=DeadlineExtractionResult)
+async def extract_browser_text_dates(
+    req: BrowserDateRequest,
+    owner_id: str = Depends(get_current_owner),
+) -> DeadlineExtractionResult:
+    """Apply the same local classifier to paragraphs from a browser PDF."""
+    parsed = ParsedDocument(
+        document_id=req.document_id, filename="browser.pdf",
+        page_count=max((p.page_number for p in req.paragraphs), default=0),
+        has_usable_text=bool(req.paragraphs), paragraphs=req.paragraphs,
+    )
+    return extract_deadlines_from_document(parsed)
 
 
 @router.post("/extract", response_model=DeadlineExtractionResult)

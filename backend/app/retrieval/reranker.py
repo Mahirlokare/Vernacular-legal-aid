@@ -67,7 +67,7 @@ class HeuristicCrossReranker(BaseReranker):
 
             if any(k in q_lower for k in ("deadline", "date", "when", "before", "hearing", "listing", "receipt")) and p.section_type in ("important_dates", "final_order"):
                 section_bonus += 0.22
-            if any(k in q_lower for k in ("fact", "happened", "purchased", "deposit", "booking", "defect", "thermostat", "technician", "ticket")) and p.section_type == "facts":
+            if any(k in q_lower for k in ("fact", "happened", "purchased", "deposit", "booking", "defect")) and p.section_type == "facts":
                 section_bonus += 0.20
             if any(k in q_lower for k in ("evidence", "exhibit")) and p.section_type == "evidence":
                 section_bonus += 0.24

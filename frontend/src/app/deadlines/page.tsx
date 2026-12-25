@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { EmptyState, InlineAlert, LoadingSkeleton } from "@/components/Feedback";
 import { CalendarIcon, CheckCircleIcon } from "@/components/Icons";
 import { api, ExtractedDateItem, ReminderItem } from "@/lib/api";
@@ -122,6 +122,13 @@ export default function DeadlinesPage() {
     interest: items.filter((i) => i.category === "interest_calculation_date").length,
     past: items.filter((i) => i.category === "past_date").length,
   };
+  const groups: Array<[string, string]> = [
+    ["explicit_deadline", "Explicit deadlines"], ["relative_deadline", "Relative deadlines"],
+    ["event_dependent_deadline", "Event-dependent obligations"], ["future_hearing_date", "Scheduled proceedings"],
+    ["interest_calculation_date", "Interest calculation dates"], ["past_date", "Historical dates"],
+    ["uncertain_date", "Uncertain dates"], ["rule_inferred_deadline", "Rule-dependent periods"],
+  ];
+  const orderedItems = groups.flatMap(([category]) => items.filter((item) => item.category === category));
 
   return (
     <div className="space-y-6">
@@ -234,7 +241,7 @@ export default function DeadlinesPage() {
               onAction={handleExtract}
             />
           ) : (
-            items.map((item) => {
+            orderedItems.map((item, index) => {
               const borderAccent =
                 item.category === "explicit_deadline"
                   ? "border-l-[var(--accent-terracotta)]"
@@ -245,8 +252,13 @@ export default function DeadlinesPage() {
                   : "border-l-[var(--border-strong)]";
 
               return (
+                <Fragment key={item.date_id}>
+                  {(index === 0 || orderedItems[index - 1].category !== item.category) && (
+                    <h2 className="pt-3 font-editorial text-xl text-[var(--ink-primary)]">
+                      {groups.find(([category]) => category === item.category)?.[1]}
+                    </h2>
+                  )}
                 <article
-                  key={item.date_id}
                   className={`rounded-lg border border-[var(--border-subtle)] border-l-4 ${borderAccent} bg-[var(--bg-surface)] p-4 space-y-2.5`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -263,16 +275,25 @@ export default function DeadlinesPage() {
                         </span>
                       )}
                     </div>
-                    <button
+                    {["explicit_deadline", "relative_deadline", "event_dependent_deadline", "future_hearing_date"].includes(item.category) && <button
                       type="button"
                       onClick={() => openConfirm(item)}
                       className="rounded border border-[var(--accent-navy)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-navy)] hover:bg-[var(--accent-navy-soft)]"
                     >
                       Review &amp; Set Reminder
-                    </button>
+                    </button>}
                   </div>
 
                   <p className="text-sm font-medium text-[var(--ink-primary)]">{item.associated_event}</p>
+                  {item.related_expressions?.map((expression) => (
+                    <p key={expression} className="text-xs text-[var(--ink-secondary)]">Related period · {expression}</p>
+                  ))}
+                  {item.responsible_party && <p className="text-xs">Responsible party · {item.responsible_party}</p>}
+                  {item.action && <p className="text-xs">Action · {item.action}</p>}
+                  {item.reference_date && <p className="text-xs">Reference date · {item.reference_date}</p>}
+                  {item.interest_rate && <p className="text-xs">Interest rate · {item.interest_rate}</p>}
+                  {item.principal && <p className="text-xs">Principal · {item.principal}</p>}
+                  {item.interest_end && <p className="text-xs">{item.interest_end}</p>}
                   <p className="text-xs text-[var(--ink-secondary)]">{item.surrounding_sentence}</p>
                   {item.trigger_event && (
                     <p className="text-xs font-medium text-[var(--status-caution)]">
@@ -291,6 +312,12 @@ export default function DeadlinesPage() {
                       Page {item.page_number} · {item.paragraph_id}
                     </Link>
                   </div>
+                  {item.evidence?.filter((e) => e.paragraph_id !== item.paragraph_id).map((e) => (
+                    <Link key={e.paragraph_id} href={`/evidence?id=${encodeURIComponent(item.document_id)}&para=${encodeURIComponent(e.paragraph_id)}`}
+                      className="block text-xs text-[var(--accent-navy)] underline">
+                      Related source · Page {e.page_number} · {e.paragraph_id}
+                    </Link>
+                  ))}
 
                   {item.requires_external_verification && (
                     <p className="rounded bg-[var(--status-caution-soft)] px-2.5 py-1.5 text-xs text-[var(--status-caution)]">
@@ -299,6 +326,7 @@ export default function DeadlinesPage() {
                     </p>
                   )}
                 </article>
+                </Fragment>
               );
             })
           )}

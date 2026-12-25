@@ -91,32 +91,33 @@ Python 3.12, FastAPI, Pydantic v2, LangChain, PyMuPDF (AGPLv3), Tesseract OCR, A
 Developed strictly in 11 sequential phases with automated `pytest` verification gates at every phase, strict dev/test dataset separation (`dev_annotations.json` vs. `test_annotations.json`), and full Next.js production build verification.
 
 ## 16. Testing Methodology
-Automated verification spans 7 test modules (`test_health.py`, `test_dataset.py`, `test_ingestion.py`, `test_processing.py`, `test_retrieval.py`, `test_ai_core.py`, `test_tools.py`, `test_api.py`, `test_e2e_integration.py`, `test_evaluation.py`) covering unit tests, all 10 mandatory Part 15 integration tests, prompt-injection defense, cross-user privacy isolation, safe logging, and live `uvicorn` HTTP probing.
+The repository contains 15 backend test modules covering health, dataset validation, ingestion, processing, retrieval, AI core, tools, API, end-to-end integration, evaluation, provider behavior, multi-genre/neural paths, regression documents, Supabase scaffolding, and legal-safety regressions. The exact status of each test run must be reported from the environment in which it was executed. In the current audit environment, Python syntax compilation succeeded, but pytest collection was blocked because `qdrant_client` and `langchain_core` are not installed. The current frontend TypeScript check passed; a production build could not be re-run because the archived Next.js installation contains a Windows SWC binary and the Linux SWC download was unavailable.
 
-## 17. Evaluation Results (Measured Baseline on Held-Out `test_annotations.json`)
-Executed via `evaluation/run_evaluation.py` in offline CPU baseline mode (`extractive_grounded` + `local_lightweight` + `heuristic` + `glossary_fallback`, zero overlap with `dev_annotations.json`):
-- **Summarization (`2 held-out documents`):**
-  - Average ROUGE-1 F1: **0.3876** (`0.3125` on `doc_legal_notice_002`, `0.4628` on `doc_headingless_004`)
-  - Average ROUGE-2 F1: **0.1805**
-  - Average ROUGE-L F1: **0.2567**
-  - Average Token F1: **0.3876**
-- **Q&A and Citation Grounding (`5 held-out questions`):**
+## 17. Evaluation Results (Recorded Baseline on Held-Out `test_annotations.json`)
+The checked-in `evaluation/results/baseline_eval.json` was generated on 12 December 2026 in offline CPU mode (`extractive_grounded` + `local_lightweight` + `heuristic` + `glossary_fallback`). It covers only **2 held-out documents, 5 Q&A questions, and 1 translation sample**. These are small-sample engineering baselines, not population-level accuracy claims.
+
+- **Summarization (2 held-out documents):**
+  - Average ROUGE-1 F1: **0.4234**
+  - Average ROUGE-2 F1: **0.2157**
+  - Average ROUGE-L F1: **0.2457**
+  - Average Token F1: **0.4234**
+- **Q&A and Citation Grounding (5 held-out questions):**
   - Grounded Keyword Match Rate: **0.8333**
-  - Unanswerable Refusal Accuracy: **1.0000 (100%)**
-  - Average Citation Completeness (grounded answers): **1.0000**
+  - Unanswerable Refusal Accuracy: **1.0000** (the small test set contains very few unanswerable examples)
+  - Average Citation Completeness (grounded answers): **0.8750**
   - Average Citation Correctness (grounded answers): **1.0000**
   - Average Citation Precision (grounded answers): **1.0000**
-- **Retrieval Ablation (`Recall@3 / Precision@3 / MRR`):**
-  - `keyword_only`: `0.25 / 0.25 / 0.50`
-  - `semantic_only`: `0.25 / 0.25 / 0.50`
-  - `hybrid`: `0.25 / 0.25 / 0.50`
-  - `hybrid_reranked`: `0.25 / 0.25 / 0.50`
-  *(Note: On short single-page test documents, adjacent relevant paragraphs merge into one chunk, so matching `chunk_metadata.paragraph_ids` rather than only `primary_paragraph_id` is noted as an immediate evaluation improvement.)*
-- **Translation (`1 Hindi held-out question`):**
-  - Offline `glossary_fallback` baseline chrF: **0.2803** (demonstrating why enabling full `IndicTrans2` neural weights in GPU/high-RAM deployments is critical for fluent regional prose).
+- **Retrieval Ablation (Recall@3 / Precision@3 / MRR):**
+  - `keyword_only`: `0.25 / 0.1666 / 0.25`
+  - `semantic_only`: `0.50 / 0.3333 / 0.4166`
+  - `hybrid`: `0.25 / 0.1666 / 0.25`
+  - `hybrid_reranked`: `0.50 / 0.3333 / 0.4166`
+- **Translation:** 1 sample, chrF **0.2803**.
+
+The evaluation runner now writes timestamped result files by default so existing baseline files are not overwritten. Run larger unseen-document evaluations before making broad reliability or accuracy claims.
 
 ## 18. Conclusion and Future Scope
 NyayaSetu demonstrates that document-grounded, citation-verified legal assistance can run reliably on consumer hardware while maintaining strict safety, privacy, and anti-hallucination guarantees. Future scope includes:
 1. Expanding the verified public judgment corpus to 100+ Supreme Court, High Court, and Consumer Commission orders and running W&B benchmarks comparing `extractive_grounded` vs. Gemini/OpenAI LLMs and `glossary_fallback` vs. full `IndicTrans2`.
 2. Conducting the formal citizen comprehension study defined in `evaluation/user_study_protocol.md`.
-3. Adding verified State SLSA income tables for all 28 States and 8 Union Territories and additional complaint templates (e.g., rental deposit recovery).
+3. Expanding the current 5-document synthetic corpus toward 50–100 lawfully sourced public judgments/orders, and adding complaint templates beyond consumer disputes (e.g., rental deposit recovery).

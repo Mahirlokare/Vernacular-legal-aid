@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import re
 from abc import ABC, abstractmethod
+from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 from langchain_core.prompts import ChatPromptTemplate
@@ -376,6 +377,32 @@ def _chunk_text_for_translation(text: str, max_chars: int = 800) -> List[str]:
     return batches or [text]
 
 
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯", "01234567890123456789")
+
+
+def _lost_values(source: str, translated: str) -> List[str]:
+    """Numbers (amounts, dates, sections, day counts) absent from a translation."""
+    def count(value: str) -> Counter:
+        plain = value.translate(_DEVANAGARI_DIGITS).replace(",", "")
+        return Counter(re.findall(r"\d+(?:\.\d+)?", plain))
+
+    lost = list((count(source) - count(translated)).elements())
+    if "__TERM_" in translated:
+        lost.append("unrestored placeholder")
+    return lost
+
+
+def _rejected_translation(text: str, source_lang: str, target_lang: str, lost: List[str]) -> TranslationResult:
+    res = LocalGlossaryTranslator().translate(text, source_lang, target_lang)
+    res.is_fallback = True
+    res.translation_engine = "translation_rejected_values_lost"
+    res.warning = (
+        f"The translation was rejected because it lost or changed values ({', '.join(lost[:5])}). "
+        "The original text is shown instead."
+    )
+    return res
+
+
 class BaseTranslator(ABC):
     engine_name: str
 
@@ -497,13 +524,12 @@ class LLMTranslator(BaseTranslator):
             return res
 
         restored = restore_legal_entities(out, mapping)
-        # Verify all critical entities survived translation; append notice if any placeholder was dropped
-        missing_tokens = [orig for tok, orig in mapping.items() if orig not in restored]
-        warning = (
-            f"Note: Please verify protected entities ({', '.join(missing_tokens)}) against the original source."
-            if missing_tokens
-            else None
-        )
+        # A translation that drops an amount, date or section is never shown as translated.
+        missing = [orig for orig in mapping.values() if orig not in restored]
+        lost = missing or _lost_values(text, restored)
+        if lost:
+            return _rejected_translation(text, source_lang, target_lang, lost)
+        warning = None
         return TranslationResult(
             original_text=text,
             translated_text=restored,
@@ -582,6 +608,9 @@ class IndicTrans2Translator(BaseTranslator):
                     raw_out = ip.postprocess_batch(raw_out, lang=tgt_flores)
                 decoded_parts.append(raw_out[0])
             restored = restore_legal_entities(" ".join(decoded_parts).strip(), mapping)
+            lost = [o for o in mapping.values() if o not in restored] or _lost_values(text, restored)
+            if lost:
+                return _rejected_translation(text, source_lang, target_lang, lost)
             return TranslationResult(
                 original_text=text,
                 translated_text=restored,
@@ -664,12 +693,10 @@ class NLLBLocalTranslator(BaseTranslator):
                     )
                     decoded_parts.append(tokenizer.batch_decode(outputs, skip_special_tokens=True)[0])
             restored = restore_legal_entities(" ".join(decoded_parts).strip(), mapping)
-            missing_tokens = [orig for orig in mapping.values() if orig not in restored]
-            warn = (
-                f"Verify preserved legal values ({', '.join(missing_tokens)}) against English source citations."
-                if missing_tokens
-                else None
-            )
+            lost = [o for o in mapping.values() if o not in restored] or _lost_values(text, restored)
+            if lost:
+                return _rejected_translation(text, source_lang, target_lang, lost)
+            warn = None
             return TranslationResult(
                 original_text=text,
                 translated_text=restored,

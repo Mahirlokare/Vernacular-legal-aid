@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CitationCard } from "@/components/CitationCard";
+import { AnswerText } from "@/components/AnswerText";
 import { EmptyState, InlineAlert, LoadingSkeleton } from "@/components/Feedback";
 import { QuoteIcon, SearchIcon } from "@/components/Icons";
 import { api, QAResponse } from "@/lib/api";
@@ -220,9 +221,6 @@ export default function QAPage() {
                       ? "English Preserved (Translation Unavailable)"
                       : "Citation Grounded"}
                   </span>
-                  <span className="font-mono text-[11px] text-[var(--ink-muted)]">
-                    {result.translation_engine}
-                  </span>
                 </div>
 
                 {result.language !== "en" && (
@@ -236,9 +234,7 @@ export default function QAPage() {
                 )}
               </div>
 
-              <p className="whitespace-pre-line text-[15px] leading-relaxed text-[var(--ink-primary)]">
-                {showEnglishOriginal ? result.original_english_answer : result.answer}
-              </p>
+              <AnswerText text={showEnglishOriginal ? result.original_english_answer : result.answer} />
 
               {(result.translation_engine.includes("translation_unavailable") ||
                 result.translation_engine.includes("glossary_fallback") ||
@@ -246,7 +242,7 @@ export default function QAPage() {
                 result.translation_engine === "sample_fixture_preview" ||
                 result.translation_engine === "supabase_statute_lookup") && (
                 <InlineAlert variant="warning">
-                  Translation / mode notice ({result.translation_engine}): Complete neural or LLM translation is not active for this response, so verified English text is preserved without mixed-language substitution. Inspect exact wording against the English source citations below.
+                  Translation or preview mode may be limited. Check the original source citations for exact wording.
                 </InlineAlert>
               )}
 
@@ -271,41 +267,19 @@ export default function QAPage() {
                 </div>
               )}
 
-              {result.grounding && !result.insufficient_evidence && result.grounding.metrics_reliable !== false && result.grounding.answer_status === "complete" ? (
-                <div className="grid grid-cols-3 gap-3 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-center">
+              {result.grounding && !result.insufficient_evidence && (
+                <div className="space-y-2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--ink-secondary)]">
                   <div>
-                    <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                      Citation Coverage
-                    </div>
-                    <div className="font-mono text-sm font-semibold text-[var(--ink-primary)]">
-                      {(result.grounding.citation_completeness * 100).toFixed(0)}%
-                    </div>
+                    Question coverage · {result.grounding.question_coverage == null
+                      ? "Not estimated"
+                      : `Estimated ${(result.grounding.question_coverage * 100).toFixed(0)}%`}
                   </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                      Claim Support
-                    </div>
-                    <div className="font-mono text-sm font-semibold text-[var(--status-verified)]">
-                      {(result.grounding.citation_correctness * 100).toFixed(0)}%
-                    </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1">
+                    <span>Draft citation coverage · {(result.grounding.citation_completeness * 100).toFixed(0)}%</span>
+                    <span>Claim support · {(result.grounding.citation_correctness * 100).toFixed(0)}%</span>
+                    <span>Citation precision estimate · {(result.grounding.citation_precision * 100).toFixed(0)}%</span>
                   </div>
-                  <div>
-                    <div className="text-[10px] font-bold uppercase text-[var(--ink-muted)]">
-                      Citation Precision
-                    </div>
-                    <div className="font-mono text-sm font-semibold text-[var(--accent-navy)]">
-                      {(result.grounding.citation_precision * 100).toFixed(0)}%
-                    </div>
-                  </div>
-                </div>
-              ) : result.grounding && !result.insufficient_evidence && (
-                <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 py-2.5 text-xs text-[var(--ink-secondary)]">
-                  Estimated question coverage:{" "}
-                  <strong className="font-mono text-[var(--ink-primary)]">
-                    {((result.grounding.question_coverage ?? result.grounding.citation_completeness) * 100).toFixed(0)}%
-                  </strong>
-                  {" · "}
-                  Unverified or degraded responses suppress full 100% quality badges.
+                  <p>These local estimates do not establish legal accuracy or complete coverage.</p>
                 </div>
               )}
 

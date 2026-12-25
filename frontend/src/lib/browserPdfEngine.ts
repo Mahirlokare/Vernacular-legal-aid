@@ -15,6 +15,8 @@ import type {
 import { SAMPLE_SUMMARY } from "./sampleFixture";
 
 const BROWSER_DOCS_KEY = "nyayasetu_browser_docs_v1";
+const BROWSER_RETENTION_MS = 24 * 60 * 60 * 1000;
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024;
 
 export interface BrowserStoredDoc {
   document_id: string;
@@ -141,7 +143,19 @@ function readAllBrowserDocs(): BrowserStoredDoc[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(BROWSER_DOCS_KEY);
-    return raw ? (JSON.parse(raw) as BrowserStoredDoc[]) : [];
+    const docs = raw ? (JSON.parse(raw) as BrowserStoredDoc[]) : [];
+    const now = Date.now();
+    // Fail closed for malformed timestamps and enforce the same 24-hour
+    // retention window as the backend for browser-only documents.
+    const retained = docs.filter((doc) => {
+      const created = Date.parse(doc.created_at);
+      const age = now - created;
+      return Number.isFinite(created) && age >= 0 && age < BROWSER_RETENTION_MS;
+    });
+    if (retained.length !== docs.length) {
+      window.localStorage.setItem(BROWSER_DOCS_KEY, JSON.stringify(retained.slice(0, 12)));
+    }
+    return retained;
   } catch {
     return [];
   }
@@ -189,6 +203,9 @@ export async function parsePdfInBrowser(file: File): Promise<{
   failed_pages?: number[];
   warnings?: string[];
 }> {
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new Error("This PDF exceeds the 15 MB upload limit. Choose a smaller file.");
+  }
   const buf = await file.arrayBuffer();
   const bytes = new Uint8Array(buf);
   const sig = String.fromCharCode(...bytes.slice(0, 5));
@@ -431,7 +448,7 @@ function toCit(p: ExtractedParagraph, idx: number, score = 0.9): CitationItem {
   };
 }
 
-export function buildBrowserSummary(docId: string, language: string): StructuredSummary {
+export function buildBrowserSummary(docId: string, language: string, dates?: ExtractedDateItem[]): StructuredSummary {
   const doc = getBrowserDocument(docId);
   if (!doc) throw new Error("Document not found in browser workspace.");
 
@@ -451,7 +468,6 @@ export function buildBrowserSummary(docId: string, language: string): Structured
     ["court_reasoning", "8. Court Reasoning", ["court_reasoning"], 10],
     ["relief_claimed", "9. Relief Originally Claimed", ["relief_claimed"], 8],
     ["final_order", "10. Final Order & Directions", ["final_order"], 30],
-    ["important_dates", "11. Important Dates & Deadlines", ["important_dates"], 12],
     ["relevant_laws", "12. Relevant Laws and Sections", ["relevant_laws"], 8],
   ];
 
@@ -515,9 +531,37 @@ export function buildBrowserSummary(docId: string, language: string): Structured
 
   const orderSec = sections.find((s) => s.key === "final_order");
   const fullText = doc.paragraphs.map((p) => p.original_text).join("\n");
-  const dl = extractBrowserDeadlines(docId).items.filter((i) =>
-    ["explicit_deadline", "future_hearing_date", "event_dependent_deadline"].includes(i.category)
+  const dl = (dates || []).filter((i) =>
+    ["explicit_deadline", "relative_deadline", "event_dependent_deadline"].includes(i.category)
   );
+  if (dates?.length) {
+    const groups = [
+      ["Explicit deadlines", "explicit_deadline"], ["Relative deadlines", "relative_deadline"],
+      ["Event-dependent obligations", "event_dependent_deadline"], ["Scheduled proceedings", "future_hearing_date"],
+      ["Interest calculation dates", "interest_calculation_date"], ["Historical dates", "past_date"],
+      ["Uncertain dates", "uncertain_date"], ["Rule-dependent periods", "rule_inferred_deadline"],
+    ];
+    const lines: string[] = [];
+    for (const [label, category] of groups) {
+      const matches = dates.filter((d) => d.category === category);
+      if (!matches.length) continue;
+      lines.push(label + ":");
+      for (const d of matches) {
+        lines.push("- " + [d.original_expression, ...(d.related_expressions || []),
+          d.responsible_party, d.action, d.trigger_event,
+          d.category === "relative_deadline" ? d.normalized_date : null,
+          d.requires_external_verification ? d.reason : null].filter(Boolean).join(" · "));
+      }
+    }
+    const ids = new Set(dates.flatMap((d) => (d.evidence || []).map((e) => e.paragraph_id)));
+    sections.push({
+      key: "important_dates", title: "11. Important Dates & Deadlines",
+      content: lines.join("\n"), translated_content: null,
+      citations: doc.paragraphs.filter((p) => ids.has(p.paragraph_id)).map((p, i) => toCit(p, i + 1)),
+    });
+  } else if (!dates) {
+    missingNotes.push("Date classification requires the local backend. Start it to review dates and deadlines.");
+  }
   const pmParts: string[] = [];
   if (doc.document_type === "legal_notice") {
     pmParts.push("In practical terms: This is a pre-litigation Legal Notice stating formal demands and a reply deadline.");
@@ -535,7 +579,7 @@ export function buildBrowserSummary(docId: string, language: string): Structured
     );
   }
   if (dl.length > 0) {
-    pmParts.push(`Compliance & upcoming dates: ${dl.slice(0, 3).map((d) => `${d.original_expression} (${d.category.replaceAll("_", " ")})`).join("; ")}.`);
+    pmParts.push(`Stated compliance periods: ${dl.map((d) => `${d.original_expression} (${d.category.replaceAll("_", " ")})`).join("; ")}.`);
   }
   if (/receipt\s+date\s+is\s+not\s+stated|actual\s+receipt\s+date\s+is\s+not\s+stated/i.test(fullText)) {
     missingNotes.push("The actual receipt date of the order is not stated in the document.");
@@ -833,119 +877,6 @@ const DATE_RE = new RegExp(
   `\\b(\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTH_PAT})\\.?\\s+\\d{4}|(?:${MONTH_PAT})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}[./-]\\d{1,2}[./-]\\d{4})\\b`,
   "gi"
 );
-const REL_PERIOD_RE =
-  /\b((?:within|not\s+later\s+than)\s+(?:\d+|thirty|fifteen|forty[- ]?five|sixty)\s+(?:days?|weeks?|months?|years?)(?:\s+(?:from|of|after)\s+[^.;]+)?)/gi;
-
-function normalizeDateIso(raw: string): string | null {
-  const cleaned = raw
-    .replace(/(\d{1,2})(?:st|nd|rd|th)\b/gi, "$1")
-    .replace(/\./g, "/")
-    .trim();
-  const dmy = cleaned.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (dmy) {
-    return `${dmy[3]}-${dmy[2].padStart(2, "0")}-${dmy[1].padStart(2, "0")}`;
-  }
-  const parsed = new Date(raw.replace(/(\d{1,2})(?:st|nd|rd|th)\b/gi, "$1"));
-  if (Number.isNaN(parsed.getTime())) return null;
-  const y = parsed.getFullYear();
-  const m = String(parsed.getMonth() + 1).padStart(2, "0");
-  const d = String(parsed.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-export function extractBrowserDeadlines(docId: string): {
-  document_id: string;
-  reference_date: string;
-  items: ExtractedDateItem[];
-  note: string;
-} {
-  const doc = getBrowserDocument(docId);
-  if (!doc) throw new Error("Document not found in browser workspace.");
-  const todayIso = new Date().toISOString().slice(0, 10);
-  const items: ExtractedDateItem[] = [];
-  const seen = new Set<string>();
-  let idx = 1;
-
-  for (const p of doc.paragraphs) {
-    for (const sent of splitSentences(p.original_text)) {
-      for (const m of sent.matchAll(DATE_RE)) {
-        const expr = m[1].trim();
-        const iso = normalizeDateIso(expr);
-        const low = sent.toLowerCase();
-        let cat = "past_date";
-        let reason = "Historical event or issue date mentioned in the record.";
-        let extReq = false;
-        let extRef: string | null = null;
-        let bucket = low.includes("purchas") ? "purchase" : low.includes("order") ? "order" : sent.slice(0, 40).toLowerCase();
-
-        if (new RegExp(`\\binterest\\b[^.;]{0,65}\\b(?:from|w\\.e\\.f\\.?)\\s*${expr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(sent)) {
-          cat = "interest_calculation_date";
-          reason = "Date specifies the start of interest accrual (not a compliance or payment deadline).";
-          bucket = "interest_start";
-        } else if (/\b(?:hearing|listed\s+on|next\s+date|next\s+listing|scheduled\s+for)\b/i.test(sent)) {
-          cat = iso && iso >= todayIso ? "future_hearing_date" : "past_date";
-          reason = cat === "future_hearing_date" ? "Scheduled future hearing or compliance listing." : "Past hearing date.";
-          bucket = "hearing";
-        } else if (/\b(?:on\s+or\s+before|must\s+comply|directed\s+to\s+pay\b.*\bby)\b/i.test(sent)) {
-          cat = iso && iso >= todayIso ? "explicit_deadline" : "past_date";
-          reason = cat === "explicit_deadline" ? "Document explicitly directs compliance on or before this date." : "Stated compliance date has passed.";
-          extReq = cat === "past_date";
-          bucket = "deadline";
-        }
-
-        const key = `${iso || expr.toLowerCase()}|${cat}|${bucket}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        items.push({
-          date_id: `br_dt_${String(idx++).padStart(3, "0")}`,
-          document_id: docId,
-          original_expression: expr,
-          normalized_date: iso,
-          category: cat,
-          associated_event: sent.slice(0, 130),
-          surrounding_sentence: sent,
-          page_number: p.page_number,
-          paragraph_id: p.paragraph_id,
-          reason,
-          trigger_event: null,
-          requires_external_verification: extReq,
-          external_rule_reference: extRef,
-        });
-      }
-
-      for (const m of sent.matchAll(REL_PERIOD_RE)) {
-        const expr = m[1].trim();
-        const key = `${expr.toLowerCase()}|event_dependent_deadline|rel`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        items.push({
-          date_id: `br_dt_${String(idx++).padStart(3, "0")}`,
-          document_id: docId,
-          original_expression: expr,
-          normalized_date: null,
-          category: "event_dependent_deadline",
-          associated_event: "Event-dependent compliance window",
-          surrounding_sentence: sent,
-          page_number: p.page_number,
-          paragraph_id: p.paragraph_id,
-          reason: "Deadline depends on a trigger event (e.g., receipt of order copy) not fixed as a calendar date.",
-          trigger_event: sent.match(/\b(?:from\s+the\s+date\s+(?:on\s+which|of)|from|upon)\s+([^.;]{5,100})/i)?.[1] || null,
-          requires_external_verification: true,
-          external_rule_reference: "Confirm actual receipt/service date before computing final calendar date.",
-        });
-      }
-    }
-  }
-
-  return {
-    document_id: docId,
-    reference_date: todayIso,
-    items,
-    note: "Extracted dynamically in browser. Verify compliance dates against the official record.",
-  };
-}
-
 export function extractBrowserComplaintFacts(docId: string): ExtractedComplaintFacts {
   const doc = getBrowserDocument(docId);
   if (!doc) throw new Error("Document not found in browser workspace.");

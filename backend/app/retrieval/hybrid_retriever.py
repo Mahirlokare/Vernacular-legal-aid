@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 
 from rank_bm25 import BM25Okapi
 
+from app.ai_core.question_parts import evidence_score, question_parts
 from app.retrieval.qdrant_store import EXTERNAL_SOURCES_COLLECTION, QdrantStore
 from app.retrieval.reranker import BaseReranker, compare_before_after, get_reranker
 from app.schemas.retrieval import RetrievalQuery, RetrievalResult, RetrievedPassage
@@ -41,8 +42,8 @@ _PARTIES_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 _PRODUCT_FACTS_INTENT_RE = re.compile(
-    r"\b(?:product|service|appliance|heater|refrigerator|purchased|bought|"
-    r"invoice|defect|fault|technician|ticket|facts?|happened|warranty)\b",
+    r"\b(?:product|service|purchased|bought|invoice|defect|fault|"
+    r"facts?|happened|warranty)\b",
     re.IGNORECASE,
 )
 _DATES_COMPLIANCE_INTENT_RE = re.compile(
@@ -242,8 +243,20 @@ class HybridRetriever:
                 _add(p)
 
         if intents.get("wants_evidence_or_findings"):
-            for p in _corpus_by_section(("findings", "evidence"))[:2]:
+            relevant = _corpus_by_section(("findings", "evidence", "court_reasoning"))
+            relevant.sort(key=lambda p: evidence_score(query, p.original_text), reverse=True)
+            for p in relevant[:max(2, top_k)]:
                 _add(p)
+
+        # Reserve evidence for each explicit subquestion before filling the
+        # remaining slots with the global ranking. Search the same document corpus.
+        parts = question_parts(query)
+        if len(parts) > 1:
+            for part in parts:
+                ranked = sorted(user_corpus, key=lambda p: evidence_score(part, p.original_text), reverse=True)
+                for p in ranked[:2]:
+                    if evidence_score(part, p.original_text) > 0:
+                        _add(p)
 
         if intents.get("wants_dates_or_compliance") or intents.get("wants_full_final_order"):
             for p in user_corpus:
@@ -253,7 +266,16 @@ class HybridRetriever:
         for p in reranked_user:
             _add(p)
 
+        # A request for the complete order must retain every order chunk.
+        # The usual result limit can otherwise silently drop later directions.
+        if intents.get("wants_full_final_order"):
+            required = [p for p in selected if p.section_type == "final_order"]
+            others = [p for p in selected if p.section_type != "final_order"]
+            return required + others[:max(top_k, 8)]
+
         target_cap = max(top_k, 8) if any(intents.values()) else top_k
+        if len(parts) > 1:
+            target_cap = max(target_cap, 2 * len(parts) + len(reranked_user))
         return selected[:target_cap]
 
     def retrieve(self, rq: RetrievalQuery) -> RetrievalResult:

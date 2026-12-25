@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import queue
 import re
 import threading
 import time
@@ -26,9 +27,41 @@ OTHER_PROVIDER_TIMEOUT_SECONDS = 30
 GEMINI_COOLDOWN_SECONDS = 60
 _gemini_cooldown_until = 0.0
 _gemini_cooldown_lock = threading.Lock()
+_gemini_invocation_lock = threading.Lock()
+
+
+def _invoke_gemini_with_deadline(chain, variables: dict, timeout: float):
+    """Bound caller wait even if the SDK does not return at its timeout."""
+    if not _gemini_invocation_lock.acquire(blocking=False):
+        raise TimeoutError("Previous Gemini invocation is still running")
+
+    result_queue = queue.Queue(maxsize=1)
+
+    def run():
+        try:
+            outcome = (True, chain.invoke(variables))
+        except Exception as exc:
+            outcome = (False, exc)
+        finally:
+            _gemini_invocation_lock.release()
+        result_queue.put(outcome)
+
+    worker = threading.Thread(target=run, daemon=True)
+    try:
+        worker.start()
+    except Exception:
+        _gemini_invocation_lock.release()
+        raise
+    try:
+        succeeded, result = result_queue.get(timeout=timeout)
+    except queue.Empty:
+        raise TimeoutError("Gemini invocation exceeded its deadline") from None
+    if not succeeded:
+        raise result
+    return result
 
 _INJECTION_SENTENCE_RE = re.compile(
-    r"[^.!?\n]*\b(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s+override|disregard\s+(?:all\s+)?rules|you\s+are\s+now)\b[^.!?\n]*[.!?]?",
+    r"[^.!?\n]*\b(?:ignore\s+(?:all\s+)?previous\s+instructions|system\s+override|disregard\s+(?:all\s+)?rules|you\s+are\s+now\s+(?:(?:a|an|the)\s+)?(?:\w+\s+)?(?:assistant|ai|model|chatbot|jailbroken|unrestricted))\b[^.!?\n]*[.!?]?",
     re.IGNORECASE,
 )
 
@@ -52,6 +85,8 @@ def _activate_gemini_cooldown() -> None:
 def sanitize_untrusted_text(text: str) -> str:
     """Neutralize prompt-injection directives embedded inside uploaded PDFs."""
     cleaned = _INJECTION_SENTENCE_RE.sub("", text)
+    # A document must not be able to close or open the prompt's evidence tags.
+    cleaned = re.sub(r"</?(?:document_evidence|local_summary|verified_external_sources)>", "", cleaned, flags=re.IGNORECASE)
     lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
     return "\n".join(lines).strip()
 
@@ -68,7 +103,7 @@ def trim_passages_to_context(
         length = len(passage.original_text) + 64
 
         if selected and total + length > max_chars:
-            break
+            continue
 
         selected.append(passage)
         total += length
@@ -84,7 +119,8 @@ def format_passages_for_prompt(passages: List[RetrievedPassage]) -> str:
         clean = sanitize_untrusted_text(passage.original_text)
         lines.append(
             f"[{passage.source_type} | doc={passage.document_id} "
-            f"| page={passage.page_number} | para={passage.paragraph_id}] {clean}"
+            f"| page={passage.page_number} | para={passage.paragraph_id} "
+            f"| section={passage.section_type}] {clean}"
         )
 
     return "\n\n".join(lines)
@@ -212,12 +248,21 @@ class LLMClient:
                     continue
 
                 chain = prompt | model
-                response = chain.invoke(variables)
+                response = (
+                    _invoke_gemini_with_deadline(chain, variables, GEMINI_TIMEOUT_SECONDS)
+                    if provider == "gemini"
+                    else chain.invoke(variables)
+                )
 
                 content = getattr(response, "content", str(response))
 
                 if isinstance(content, list):
-                    content = " ".join(str(part) for part in content)
+                    content = "".join(
+                        part if isinstance(part, str)
+                        else str(part.get("text", "")) if isinstance(part, dict)
+                        else ""
+                        for part in content
+                    )
 
                 result = str(content).strip()
 
@@ -250,6 +295,7 @@ class LLMClient:
                 if provider == "gemini" and error_type in {
                     "ResourceExhausted",
                     "DeadlineExceeded",
+                    "TimeoutError",
                 }:
                     _activate_gemini_cooldown()
 

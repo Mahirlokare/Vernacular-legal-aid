@@ -181,7 +181,17 @@ class AppStorage:
                 "DELETE FROM reminders WHERE document_id = ? AND owner_id = ?",
                 (document_id, owner_id),
             )
+            conn.execute(
+                "DELETE FROM complaint_drafts WHERE document_id = ? AND owner_id = ?",
+                (document_id, owner_id),
+            )
             return cur.rowcount > 0
+
+    def purge_expired_drafts(self, retention_hours: int) -> int:
+        """Drafts hold personal facts, so they follow the same retention period."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(hours=retention_hours)).isoformat()
+        with self._connect() as conn:
+            return conn.execute("DELETE FROM complaint_drafts WHERE updated_at < ?", (cutoff,)).rowcount
 
     def list_expired_documents(self, retention_hours: int) -> List[Dict[str, Any]]:
         cutoff = (datetime.now(timezone.utc) - timedelta(hours=retention_hours)).isoformat()

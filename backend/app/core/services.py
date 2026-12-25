@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from app.ai_core.qa_engine import GroundedQAEngine
 from app.config import Settings, get_settings
+from app.core.privacy import is_expired, purge_document_completely
 from app.core.storage import AppStorage
 from app.ingestion.ocr import is_rapidocr_available, is_tesseract_available
 from app.retrieval.hybrid_retriever import HybridRetriever
@@ -314,6 +315,13 @@ def load_owned_parsed_document(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="You do not have access to this document.",
+        )
+
+    if is_expired(rec):
+        purge_document_completely(document_id, owner_id, st, get_qdrant_store())
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This document has passed its retention period and was deleted.",
         )
 
     if rec["status"] != "ready":

@@ -202,7 +202,8 @@ def run_evaluation(output_path: Path | None = None) -> Dict[str, Any]:
         },
     }
 
-    dest = output_path or (PROJECT_ROOT / "evaluation" / "results" / "baseline_eval.json")
+    run_stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    dest = output_path or (PROJECT_ROOT / "evaluation" / "results" / f"evaluation_{run_stamp}.json")
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(report, indent=2), encoding="utf-8")
 

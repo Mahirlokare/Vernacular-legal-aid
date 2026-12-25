@@ -11,16 +11,25 @@ An explainable, document-grounded, multilingual legal assistance web application
 ---
 
 ## Key Features
-- **PDF Parsing & Scanned OCR:** Validates uploads, extracts text with page/paragraph/bounding-box metadata via PyMuPDF, and applies Tesseract OCR on scanned pages.
+- **PDF Parsing & Scanned OCR:** Validates uploads, extracts text with page/paragraph/bounding-box metadata via PyMuPDF, and applies OCR to scanned pages (RapidOCR from `requirements-ml.txt`, or a Tesseract binary).
 - **Legal Structure Detection & Structure-Aware Chunking:** Identifies Indian legal sections (`Facts`, `Issues`, `Arguments`, `Relevant Laws`, `Court Reasoning`, `Final Order`, `Important Dates`) without inventing missing sections.
+- **Local-first summaries:** The summary is built locally from source paragraphs. With `LLM_PROVIDER=gemini`, Gemini reviews it and only locally validated suggestions are applied; final-order text is never rewritten and Groq is never used.
 - **Multilingual Support (`en`, `hi`, `mr`, `ta`):** Translates citizen questions and explanations while protecting names, dates, currency values, and statutory references, and keeping original English text accessible.
 - **Hybrid Retrieval & Reranking:** Separates `user_documents` from `external_legal_sources` (India Code & NALSA) in Qdrant, combining dense vectors, BM25 keyword search, legal-reference matching, and reranking.
 - **7-Step Citation Grounding:** Verifies every factual claim against retrieved passages, strips unsupported claims, and refuses cleanly when evidence is insufficient.
 - **Independent Action Tools:**
   - **Deadline Extractor:** Distinguishes past dates, future hearings, explicit deadlines, and event-dependent periods with user-confirmed local reminders.
-  - **NALSA / SLSA Legal-Aid Checker:** Deterministic Section 12 & 13(1) rules engine with verified Supreme Court and State ceilings.
+  - **NALSA / SLSA Legal-Aid Checker:** Deterministic Section 12 & 13(1) rules engine. Income ceilings are a local dataset that must be re-verified with the relevant Legal Services Authority.
   - **Consumer Complaint Draft Generator:** Two-step user-confirmed Section 35 CPA 2019 (e-Jagriti) template with DOCX and PDF export.
 - **Privacy & Security Safeguards:** Session-isolated documents (`X-Session-Token`), metadata-only safe request logging, prompt-injection sanitization, and instant full deletion.
+
+## Known Limitations
+- Hindi/Marathi questions and translations need a translation provider (`TRANSLATION_PROVIDER=llm` with a key, or a local model). Offline mode shows English or refuses.
+- A translation that loses a number, date or section is discarded and English is shown.
+- Citation checks are rule-based. They catch changed numbers, many payer swaps and dropped negations, not every change of meaning.
+- If the backend is unreachable, the web app falls back to a simpler in-browser engine that does not apply the backend checks. Browser-extracted text, reminders and local drafts stay in this browser, are treated as expired after 24 hours and purged on the next workspace access, and are not uploaded to the backend.
+- The FastAPI backend stores data in SQLite and Qdrant. `STORAGE_BACKEND=supabase` is not wired into it.
+- PDF export of complaint drafts does not shape Devanagari script reliably; use DOCX for Hindi or Marathi.
 
 ---
 
@@ -86,7 +95,7 @@ Open `http://localhost:3000` in your browser (API docs at `http://localhost:8000
 # Run full backend unit, API, E2E, and evaluation tests
 backend\.venv\Scripts\pytest.exe backend\tests -v
 
-# Run held-out evaluation benchmark (writes evaluation/results/baseline_eval.json)
+# Run held-out evaluation benchmark (writes a timestamped file; existing baselines are preserved)
 backend\.venv\Scripts\python.exe evaluation\run_evaluation.py
 ```
 

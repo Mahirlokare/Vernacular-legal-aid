@@ -39,9 +39,9 @@ class GroundingReport(BaseModel):
     is_grounded: bool
     insufficient_evidence: bool = False
     answer_status: str = "complete"
-    question_coverage: float = Field(default=1.0, ge=0.0, le=1.0)
+    question_coverage: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     missing_question_aspects: List[str] = Field(default_factory=list)
-    metrics_reliable: bool = True
+    metrics_reliable: bool = False
     requires_external_legal_info: bool = False
     external_legal_note: Optional[str] = None
     claims: List[ClaimVerification] = Field(default_factory=list)

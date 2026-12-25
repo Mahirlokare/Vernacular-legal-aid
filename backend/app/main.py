@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -18,18 +19,33 @@ from app.core.privacy import SafeRequestLoggingMiddleware, cleanup_expired_docum
 from app.core.services import get_qdrant_store, get_storage
 
 
+RETENTION_SWEEP_SECONDS = 15 * 60
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Validate security configuration and enforce document retention cleanup on startup."""
     settings = get_settings()
     settings.validate_runtime_security()
+    def run_cleanup() -> None:
+        try:
+            removed = cleanup_expired_documents(get_storage(), get_qdrant_store())
+            if removed:
+                safe_logger.info("retention_cleanup removed_documents=%s", removed)
+        except Exception as exc:
+            safe_logger.warning("retention_cleanup skipped reason=%s", type(exc).__name__)
+
+    async def cleanup_periodically() -> None:
+        while True:
+            await asyncio.sleep(RETENTION_SWEEP_SECONDS)
+            run_cleanup()
+
+    run_cleanup()
+    sweeper = asyncio.create_task(cleanup_periodically())
     try:
-        removed = cleanup_expired_documents(get_storage(), get_qdrant_store())
-        if removed:
-            safe_logger.info("startup_retention_cleanup removed_documents=%s", removed)
-    except Exception as exc:
-        safe_logger.warning("startup_retention_cleanup skipped reason=%s", type(exc).__name__)
-    yield
+        yield
+    finally:
+        sweeper.cancel()
 
 
 def create_app() -> FastAPI:

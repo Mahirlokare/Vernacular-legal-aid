@@ -81,6 +81,12 @@ def _process_uploaded_pdf(
 
         chunks = chunk_parsed_document(parsed)
         qstore.index_user_chunks(chunks, owner_id=owner_id)
+        if storage.get_document(document_id) is None:
+            # Deleted while processing: leave nothing behind.
+            raw_path.unlink(missing_ok=True)
+            json_path.unlink(missing_ok=True)
+            qstore.delete_user_document(document_id=document_id, owner_id=owner_id)
+            return
         storage.update_document_status(
             document_id=document_id,
             status=ProcessingStatus.READY,
@@ -94,7 +100,7 @@ def _process_uploaded_pdf(
         storage.update_document_status(
             document_id=document_id,
             status=ProcessingStatus.FAILED,
-            error_message=str(exc),
+            error_message=f"Processing failed ({type(exc).__name__}). Please try uploading the PDF again.",
         )
 
 
@@ -105,7 +111,8 @@ async def upload_document(
     async_mode: bool = Query(default=False, description="Process asynchronously in background if true."),
     owner_id: str = Depends(get_current_owner),
 ) -> DocumentUploadResponse:
-    content = await file.read()
+    # Read at most one byte past the limit so oversized files are not loaded whole.
+    content = await file.read(get_settings().max_upload_bytes + 1)
     try:
         safe_name = validate_pdf_bytes(content, filename=file.filename or "document.pdf")
     except FileValidationError as exc:

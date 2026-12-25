@@ -15,6 +15,7 @@ from app.ai_core.citation_grounder import (
 )
 from app.ai_core.llm_client import LLMClient, format_passages_for_prompt, sanitize_untrusted_text
 from app.ai_core.prompts import QA_PROMPT
+from app.ai_core.question_parts import question_parts
 from app.processing.languages import detect_language, validate_language
 from app.processing.translator import translate_text
 from app.retrieval.hybrid_retriever import HybridRetriever, detect_query_intents
@@ -54,7 +55,7 @@ _TARGET_SYNONYM_HINTS = {
     "outcome": {"order", "ordered", "allowed", "dismissed", "directed", "disposed"},
     "penalty": {"fine", "compensation", "damages", "interest", "costs"},
     "deadline": {"before", "within", "days", "date", "comply"},
-    "defect": {"fault", "thermostat", "failed", "failure", "stopped", "defective"},
+    "defect": {"fault", "failed", "failure", "stopped", "defective"},
 }
 
 
@@ -74,7 +75,7 @@ def _classify_query_intent(question_en: str) -> str:
         return "relevant_laws"
     if any(k in q for k in ("why did", "reasoning", "reason", "finding", "findings", "warranty")):
         return "reasoning"
-    if any(k in q for k in ("fact", "happened", "purchased", "when did", "how much", "defect", "thermostat", "technician", "ticket")):
+    if any(k in q for k in ("fact", "happened", "purchased", "when did", "how much", "defect")):
         return "facts"
     return "general"
 
@@ -100,6 +101,15 @@ def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassa
     """Intent-aware grounded answer builder supporting complete final-order lists and multi-part queries."""
     if not passages:
         return INSUFFICIENT_EVIDENCE_MESSAGE
+
+    parts = question_parts(question_en)
+    if len(parts) > 1:
+        answers = []
+        for part in parts:
+            answer = _extractive_candidate_answer(part, passages)
+            if answer != INSUFFICIENT_EVIDENCE_MESSAGE and answer not in answers:
+                answers.append(answer)
+        return "\n".join(answers) if answers else INSUFFICIENT_EVIDENCE_MESSAGE
 
     para_candidates = _expand_to_paragraph_candidates(passages) or passages
     combined_passage_text = " ".join(p.original_text.lower() for p in para_candidates[:12])
@@ -137,7 +147,7 @@ def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassa
                 if not direct_hit and not synonym_hit:
                     return INSUFFICIENT_EVIDENCE_MESSAGE
 
-    # Mode A: Complete Final-Order / Directions extraction (preserves ALL numbered directions up to 14 sentences)
+    # Mode A: Complete final-order extraction in source order.
     if intents.get("wants_full_final_order") or (intent == "final_order" and any(k in question_en.lower() for k in ("direction", "directions", "all", "five", "four", "three", "six", "compliance", "responsible"))):
         order_paras = sorted(
             [p for p in para_candidates if p.source_type == "user_document" and p.section_type == "final_order"],
@@ -148,12 +158,7 @@ def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassa
             for sent in split_legal_sentences(sanitize_untrusted_text(p.original_text)):
                 if _is_heading_line(sent):
                     continue
-                if sent not in selected_order:
-                    selected_order.append(sent)
-                if len(selected_order) >= 14:
-                    break
-            if len(selected_order) >= 14:
-                break
+                selected_order.append(sent)
         if any(k in question_en.lower() for k in ("compliance", "deadline", "within", "listing", "hearing")):
             date_paras = sorted(
                 [p for p in para_candidates if p.source_type == "user_document" and p.section_type == "important_dates"],
@@ -165,8 +170,6 @@ def _extractive_candidate_answer(question_en: str, passages: List[RetrievedPassa
                         continue
                     if sent not in selected_order:
                         selected_order.append(sent)
-                    if len(selected_order) >= 16:
-                        break
         if selected_order:
             return " ".join(selected_order)
 
@@ -377,7 +380,7 @@ class GroundedQAEngine:
         )
         if llm_err:
             warnings.append(llm_err)
-        if not candidate_en:
+        if not isinstance(candidate_en, str) or not candidate_en.strip() or candidate_en.lstrip().startswith(("{", "```json")):
             candidate_en = _extractive_candidate_answer(question_en, combined_passages)
 
         requires_ext = bool(ret.external_passages and not ret.user_passages)
@@ -393,6 +396,19 @@ class GroundedQAEngine:
             external_legal_note=ext_note,
             question=question_en,
         )
+
+        # A malformed or wholly unsupported provider answer should not suppress
+        # evidence that the deterministic local path can actually quote.
+        if grounding.insufficient_evidence:
+            local_answer = _extractive_candidate_answer(question_en, combined_passages)
+            if local_answer != candidate_en and local_answer != INSUFFICIENT_EVIDENCE_MESSAGE:
+                local_grounding = verify_and_ground_answer(
+                    candidate_answer=local_answer, retrieved_passages=combined_passages,
+                    requires_external_legal_info=requires_ext, external_legal_note=ext_note,
+                    question=question_en,
+                )
+                if not local_grounding.insufficient_evidence:
+                    grounding = local_grounding
 
         # Explicit-absence handling: when refusing, check whether a document paragraph explicitly states the info is not stated
         if grounding.insufficient_evidence and ret.user_passages:

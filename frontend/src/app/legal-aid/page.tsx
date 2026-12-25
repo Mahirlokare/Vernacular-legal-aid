@@ -83,11 +83,11 @@ export default function LegalAidPage() {
               required
               value={stateOrUt}
               onChange={(e) => setStateOrUt(e.target.value)}
-              placeholder="e.g., Delhi, Maharashtra, Tamil Nadu, Karnataka"
+              placeholder="e.g., Maharashtra, Delhi, Assam"
               className="mt-1.5 w-full rounded-md border border-[var(--border-strong)] bg-[var(--bg-canvas)] px-3 py-2 text-sm text-[var(--ink-primary)]"
             />
             <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
-              Verified state ceilings loaded for Delhi, Maharashtra, Tamil Nadu, and Karnataka.
+              Official NALSA income ceilings are loaded for all 37 listed States and Union Territories. Special local rules may still require authority confirmation.
             </p>
           </div>
 

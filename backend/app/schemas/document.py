@@ -13,6 +13,7 @@ class ExtractionMethod(str, Enum):
     TESSERACT_OCR = "tesseract_ocr"
     RAPIDOCR = "rapidocr"
     CUSTOM_OCR = "custom_ocr"
+    BROWSER_PDFJS = "browser_pdfjs"
 
 
 class LegalDocumentType(str, Enum):
